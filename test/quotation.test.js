@@ -227,6 +227,16 @@ test('multi-device API allocates unique sequential quotation numbers and syncs q
     assert.equal(resetRes.customers.length, 0);
     assert.ok(Boolean(resetRes.resetEpoch));
 
+    // Stale client without matching resetEpoch cannot push minCounter=18 back up
+    const staleBoot = await fetch(`${base}/api/bootstrap`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ minCounter: 18, quotations: [{ quoteNo: '18', items: [{ name: 'Old', qty: '1', price: '10' }] }] }),
+    }).then((r) => r.json());
+    assert.equal(staleBoot.resetRequired, true);
+    assert.equal(staleBoot.lastQuoteNo, 0);
+    assert.equal(staleBoot.quotations.length, 0);
+
     const nextAfterReset = await fetch(`${base}/api/counter/next`, { method: 'POST', body: '{}' }).then((r) => r.json());
     assert.equal(nextAfterReset.quoteNo, '1');
   } finally {

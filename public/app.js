@@ -1320,6 +1320,19 @@
       await loadLanUrls();
       showToast(syncOnline ? 'Synced with server' : 'Could not reach server');
     });
+    el('btnResetAll')?.addEventListener('click', async () => {
+      if (!window.confirm('Delete ALL saved quotations & customers and reset Quotation No. to 1?')) {
+        return;
+      }
+      try {
+        const res = await apiJson('/api/reset', { method: 'POST', body: '{}' });
+        await applyServerReset(res.resetEpoch || String(Date.now()));
+        el('devicesModal')?.classList.add('hidden');
+      } catch {
+        await applyServerReset(String(Date.now()));
+        el('devicesModal')?.classList.add('hidden');
+      }
+    });
 
     el('btnNewQuote').addEventListener('click', async () => {
       const hasContent = hasQuoteContent(state);
@@ -1414,6 +1427,7 @@
 
       await flushPendingSyncQueue();
       const bootstrapPayload = {
+        resetEpoch: getLocalResetEpoch(),
         minCounter: needsServerAllocation ? 0 : Number.parseInt(String(state.quoteNo || 0), 10) || 0,
         quotations: historyList,
         customers: customersList,

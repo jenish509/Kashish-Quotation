@@ -181,6 +181,11 @@ function createQuotationServer(options = {}) {
 
         if (req.method === 'POST' && pathname === '/api/bootstrap') {
           const body = await readJsonBody(req);
+          const preExisting = await store.getSnapshot();
+          if (preExisting.resetEpoch && String(body.resetEpoch || '') !== String(preExisting.resetEpoch)) {
+            sendJson(res, 200, { ...preExisting, mode: store.mode, resetRequired: true });
+            return;
+          }
           if (body.minCounter) {
             await store.ensureMinCounter(body.minCounter);
           }
