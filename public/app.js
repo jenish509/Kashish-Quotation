@@ -396,6 +396,7 @@
   }
 
   function syncPrintMirrors() {
+    el('datePrintMirror').textContent = Calc.formatDateDDMMYYYY(state.quoteDate || todayDateString());
     el('customerPrintMirror').textContent = state.customerDetails.trim() || '—';
     const noteText = String(state.note || '').trim();
     el('notePrintMirror').textContent = noteText;
@@ -656,6 +657,7 @@
 
     el('quoteDate').addEventListener('input', (e) => {
       state.quoteDate = e.target.value;
+      syncPrintMirrors();
       saveDraft();
     });
     el('customerDetails').addEventListener('input', (e) => {
@@ -706,7 +708,7 @@
       qNoLine.appendChild(document.createTextNode(target.quoteNo));
       const qDateLine = document.createElement('div');
       qDateLine.innerHTML = '<strong>Date:</strong> ';
-      qDateLine.appendChild(document.createTextNode(target.quoteDate || todayDateString()));
+      qDateLine.appendChild(document.createTextNode(Calc.formatDateDDMMYYYY(target.quoteDate || todayDateString())));
       right.appendChild(qNoLine);
       right.appendChild(qDateLine);
 
@@ -1176,7 +1178,7 @@
 
       const payload = {
         quoteNo: String(target.quoteNo || '1'),
-        quoteDate: String(target.quoteDate || todayDateString()),
+        quoteDate: Calc.formatDateDDMMYYYY(target.quoteDate || todayDateString()),
         customerDetails: String(target.customerDetails || '').trim(),
         customerPhone: String(target.customerPhone || '').trim(),
         note: String(target.note || '').trim(),

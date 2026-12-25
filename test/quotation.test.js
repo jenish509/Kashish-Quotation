@@ -11,6 +11,7 @@ const {
   computeItemTotalPaise,
   computeQuotationTotals,
   formatInr,
+  formatDateDDMMYYYY,
   buildWhatsAppQuotationText,
   buildWhatsAppUrl,
   getNextQuoteNumber,
@@ -55,6 +56,9 @@ test('formats WhatsApp quotation text marked as Quotation Only (not an official 
   });
 
   assert.ok(msg.includes('Kashish Night Wear'));
+  assert.ok(msg.includes('Date: 25-12-2026'));
+  assert.equal(formatDateDDMMYYYY('2026-12-25'), '25-12-2026');
+  assert.equal(formatDateDDMMYYYY('25-12-2026'), '25-12-2026');
   assert.ok(msg.includes('QUOTATION / ESTIMATE'));
   assert.ok(msg.includes('Not an Official Bill'));
   assert.ok(msg.includes('1. Night Suit L — 4 × ₹350.00 = *₹1,400.00*'));

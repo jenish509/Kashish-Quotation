@@ -1049,6 +1049,13 @@ textarea:focus {
     font-size: 12px;
   }
 
+  .print-date-text {
+    font-size: 12px !important;
+    font-weight: 600;
+    padding: 2px 0;
+    white-space: nowrap;
+  }
+
   .customer-grid {
     grid-template-columns: 1fr;
     gap: 2px;

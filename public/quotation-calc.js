@@ -53,6 +53,16 @@
     })}`;
   }
 
+  function formatDateDDMMYYYY(dateStr) {
+    const raw = String(dateStr || '').trim();
+    if (!raw) return '';
+    const iso = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (iso) {
+      return `${iso[3]}-${iso[2]}-${iso[1]}`;
+    }
+    return raw;
+  }
+
   function buildWhatsAppQuotationText({
     shopName = 'Kashish Night Wear',
     quoteNo = '',
@@ -68,7 +78,8 @@
     ];
 
     if (quoteNo || quoteDate) {
-      const meta = [quoteNo ? `No: ${quoteNo}` : '', quoteDate ? `Date: ${quoteDate}` : '']
+      const formattedDate = formatDateDDMMYYYY(quoteDate);
+      const meta = [quoteNo ? `No: ${quoteNo}` : '', formattedDate ? `Date: ${formattedDate}` : '']
         .filter(Boolean)
         .join(' | ');
       lines.push(meta);
@@ -250,6 +261,7 @@
     computeItemTotalPaise,
     computeQuotationTotals,
     formatInr,
+    formatDateDDMMYYYY,
     buildWhatsAppQuotationText,
     buildWhatsAppUrl,
     getNextQuoteNumber,

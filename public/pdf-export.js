@@ -197,7 +197,11 @@
 
       ctx.fillStyle = '#0f172a';
       ctx.font = '600 22px sans-serif';
-      ctx.fillText(String(quotation.quoteDate || ''), CANVAS_W - padX - 135, y + 50);
+      const formattedDate =
+        Calc && typeof Calc.formatDateDDMMYYYY === 'function'
+          ? Calc.formatDateDDMMYYYY(quotation.quoteDate || '')
+          : String(quotation.quoteDate || '');
+      ctx.fillText(formattedDate, CANVAS_W - padX - 135, y + 50);
 
       // Shop Name
       ctx.fillStyle = '#1e3a8a';
