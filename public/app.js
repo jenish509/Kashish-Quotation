@@ -47,7 +47,7 @@
   }
 
   function createEmptyItem() {
-    return { name: '', qty: '1', price: '' };
+    return { name: '', qty: '0', price: '' };
   }
 
   function getDeviceLabel() {
@@ -550,6 +550,7 @@
       qtyInput.placeholder = '0';
       qtyInput.value = item.qty;
       qtyInput.setAttribute('aria-label', `Item ${index + 1} quantity`);
+      qtyInput.addEventListener('focus', () => qtyInput.select());
       qtyInput.addEventListener('input', (e) => {
         state.items[index].qty = e.target.value;
         saveDraft();
@@ -846,7 +847,7 @@
     const items = Array.isArray(targetState.items) && targetState.items.length > 0
       ? targetState.items.map((i) => ({
           name: String((i && i.name) || ''),
-          qty: String((i && i.qty) ?? '1'),
+          qty: String((i && i.qty) ?? '0'),
           price: String((i && i.price) ?? ''),
         }))
       : [createEmptyItem(), createEmptyItem(), createEmptyItem()];
