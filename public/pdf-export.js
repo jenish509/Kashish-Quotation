@@ -201,14 +201,18 @@
         Calc && typeof Calc.formatDateDDMMYYYY === 'function'
           ? Calc.formatDateDDMMYYYY(quotation.quoteDate || '')
           : String(quotation.quoteDate || '');
-      ctx.fillText(formattedDate, CANVAS_W - padX - 135, y + 50);
+      ctx.fillText(formattedDate, CANVAS_W - padX - 135, y + 48);
+
+      ctx.fillStyle = '#1e3a8a';
+      ctx.font = '700 18px sans-serif';
+      ctx.fillText(`Page ${pageIdx + 1} of ${pagesRows.length}`, CANVAS_W - padX - 135, y + 70);
 
       // Shop Name
       ctx.fillStyle = '#1e3a8a';
       ctx.font = '800 32px sans-serif';
       ctx.fillText('Kashish Night Wear', padX, y + 60);
 
-      y += 78;
+      y += 84;
       ctx.strokeStyle = '#e2e8f0';
       ctx.lineWidth = 2;
       ctx.beginPath();

@@ -247,59 +247,33 @@ class MainActivity : ComponentActivity() {
       return startY + rowH
     }
 
-    fun startNewPage(pageNumber: Int, includeCustomer: Boolean): Pair<PdfDocument.Page, Float> {
-      val pageInfo = PdfDocument.PageInfo.Builder(A5_WIDTH_PT, A5_HEIGHT_PT, pageNumber).create()
-      val page = pdf.startPage(pageInfo)
-      val canvas = page.canvas
-      var y = topStart
-
-      if (pageNumber == 1) {
-        val badgeRect = RectF(padX, y, padX + 190f, y + 11f)
-        canvas.drawRoundRect(badgeRect, 5.5f, 5.5f, badgeBgPaint)
-        canvas.drawRoundRect(badgeRect, 5.5f, 5.5f, badgeBorderPaint)
-        canvas.drawText("QUOTATION / ESTIMATE ONLY · NOT AN OFFICIAL BILL", padX + 6f, y + 7.7f, badgeTextPaint)
-
-        canvas.drawText("Quotation No.", xEnd - 115f, y + 7f, labelPaint)
-        canvas.drawText("Date", xEnd - 54f, y + 7f, labelPaint)
-
-        val noRect = RectF(xEnd - 115f, y + 10f, xEnd - 68f, y + 26f)
-        canvas.drawRoundRect(noRect, 3.5f, 3.5f, metaBoxBg)
-        canvas.drawRoundRect(noRect, 3.5f, 3.5f, borderPaint)
-        canvas.drawText(quoteNo, xEnd - 109f, y + 21.5f, metaValPaint)
-        canvas.drawText(quoteDate, xEnd - 54f, y + 21f, metaDatePaint)
-
-        canvas.drawText("Kashish Night Wear", padX, y + 24f, shopPaint)
-        y += 31f
-        canvas.drawLine(padX, y, xEnd, y, dividerPaint)
-        y += 9f
-
-        if (includeCustomer) {
-          canvas.drawText("Customer Name & Address", padX, y, labelPaint)
-          y += 3f
-          val custLayout = StaticLayout.Builder
-            .obtain(customerDetails, 0, customerDetails.length, customerTextPaint, contentW.toInt())
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-            .setLineSpacing(0f, 1.1f)
-            .build()
-          canvas.save()
-          canvas.translate(padX, y)
-          custLayout.draw(canvas)
-          canvas.restore()
-          y += custLayout.height + 5f
-        }
-      } else {
-        canvas.drawText("Kashish Night Wear — Quotation #$quoteNo (Page $pageNumber)", padX, y + 8f, labelPaint)
-        y += 14f
-      }
-
-      y = drawTableHeader(canvas, y)
-      return page to y
+    val pageInfoTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+      color = 0xFF1E3A8A.toInt()
+      textSize = 7.6f
+      typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     }
 
-    var pageNum = 1
-    var (currentPage, y) = startNewPage(pageNum, includeCustomer = true)
-    var canvas = currentPage.canvas
-    var rowsOnPage = 0
+    data class PreparedPdfRow(
+      val sr: String,
+      val nameLayout: StaticLayout,
+      val qty: String,
+      val price: String,
+      val total: String,
+      val rowH: Float
+    )
+
+    val custLayout = StaticLayout.Builder
+      .obtain(customerDetails, 0, customerDetails.length, customerTextPaint, contentW.toInt())
+      .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+      .setLineSpacing(0f, 1.1f)
+      .build()
+
+    // Pre-calculate page groupings so every page shows accurate "Page X of N" below Date
+    val firstPageStartY = topStart + 35f + 12f + custLayout.height + 5f + 16f
+    val otherPageStartY = topStart + 35f + 16f
+    val pageGroups = mutableListOf<MutableList<PreparedPdfRow>>()
+    var currentGroup = mutableListOf<PreparedPdfRow>()
+    var simY = firstPageStartY
 
     for (i in 0 until items.length()) {
       val item = items.optJSONObject(i) ?: continue
@@ -318,54 +292,111 @@ class MainActivity : ComponentActivity() {
       val rowH = (nameLayout.height + 4f).coerceAtLeast(15f)
       val needFooterReserve = if (i == items.length() - 1) 46f else 0f
 
-      if ((rowsOnPage >= 28) || (y + rowH + needFooterReserve > bottomLimit && rowsOnPage > 0)) {
-        pdf.finishPage(currentPage)
-        pageNum += 1
-        val next = startNewPage(pageNum, includeCustomer = false)
-        currentPage = next.first
-        y = next.second
-        canvas = currentPage.canvas
-        rowsOnPage = 0
+      if ((currentGroup.size >= 28) || (simY + rowH + needFooterReserve > bottomLimit && currentGroup.isNotEmpty())) {
+        pageGroups.add(currentGroup)
+        currentGroup = mutableListOf()
+        simY = otherPageStartY
+      }
+      currentGroup.add(PreparedPdfRow(sr, nameLayout, qty, price, total, rowH))
+      simY += rowH
+    }
+    if (currentGroup.isNotEmpty() || pageGroups.isEmpty()) {
+      pageGroups.add(currentGroup)
+    }
+
+    val needsExtraFooterPage = simY + 42f > bottomLimit && currentGroup.isNotEmpty()
+    val totalPages = pageGroups.size + (if (needsExtraFooterPage) 1 else 0)
+
+    fun startNewPage(pageNumber: Int, includeCustomer: Boolean): Pair<PdfDocument.Page, Float> {
+      val pageInfo = PdfDocument.PageInfo.Builder(A5_WIDTH_PT, A5_HEIGHT_PT, pageNumber).create()
+      val page = pdf.startPage(pageInfo)
+      val canvas = page.canvas
+      var y = topStart
+
+      val badgeRect = RectF(padX, y, padX + 190f, y + 11f)
+      canvas.drawRoundRect(badgeRect, 5.5f, 5.5f, badgeBgPaint)
+      canvas.drawRoundRect(badgeRect, 5.5f, 5.5f, badgeBorderPaint)
+      canvas.drawText("QUOTATION / ESTIMATE ONLY · NOT AN OFFICIAL BILL", padX + 6f, y + 7.7f, badgeTextPaint)
+
+      canvas.drawText("Quotation No.", xEnd - 115f, y + 7f, labelPaint)
+      canvas.drawText("Date", xEnd - 54f, y + 7f, labelPaint)
+
+      val noRect = RectF(xEnd - 115f, y + 10f, xEnd - 68f, y + 26f)
+      canvas.drawRoundRect(noRect, 3.5f, 3.5f, metaBoxBg)
+      canvas.drawRoundRect(noRect, 3.5f, 3.5f, borderPaint)
+      canvas.drawText(quoteNo, xEnd - 109f, y + 21.5f, metaValPaint)
+      canvas.drawText(quoteDate, xEnd - 54f, y + 20f, metaDatePaint)
+      canvas.drawText("Page $pageNumber of $totalPages", xEnd - 54f, y + 29.5f, pageInfoTextPaint)
+
+      canvas.drawText("Kashish Night Wear", padX, y + 24f, shopPaint)
+      y += 35f
+      canvas.drawLine(padX, y, xEnd, y, dividerPaint)
+      y += 9f
+
+      if (includeCustomer) {
+        canvas.drawText("Customer Name & Address", padX, y, labelPaint)
+        y += 3f
+        canvas.save()
+        canvas.translate(padX, y)
+        custLayout.draw(canvas)
+        canvas.restore()
+        y += custLayout.height + 5f
       }
 
-      canvas.drawRect(xSr, y, xEnd, y + rowH, borderPaint)
-      for (vx in listOf(xName, xQty, xPrice, xTotal)) {
-        canvas.drawLine(vx, y, vx, y + rowH, borderPaint)
+      y = drawTableHeader(canvas, y)
+      return page to y
+    }
+
+    var currentPage: PdfDocument.Page? = null
+    var y = topStart
+    var canvas: Canvas
+
+    pageGroups.forEachIndexed { idx, group ->
+      val pageNum = idx + 1
+      val started = startNewPage(pageNum, includeCustomer = (pageNum == 1))
+      currentPage = started.first
+      y = started.second
+      canvas = currentPage!!.canvas
+
+      if (group.isEmpty() && items.length() == 0) {
+        val emptyH = 18f
+        canvas.drawRect(xSr, y, xEnd, y + emptyH, borderPaint)
+        canvas.drawText("No items entered", xName + 4f, y + 12f, labelPaint)
+        y += emptyH
+      } else {
+        for (row in group) {
+          canvas.drawRect(xSr, y, xEnd, y + row.rowH, borderPaint)
+          for (vx in listOf(xName, xQty, xPrice, xTotal)) {
+            canvas.drawLine(vx, y, vx, y + row.rowH, borderPaint)
+          }
+          val baseY = y + 11.2f
+          val srW = cellBoldPaint.measureText(row.sr)
+          canvas.drawText(row.sr, xSr + (colSrW - srW) / 2f, baseY, cellBoldPaint)
+
+          canvas.save()
+          canvas.translate(xName + 4f, y + 2f)
+          row.nameLayout.draw(canvas)
+          canvas.restore()
+
+          drawRightText(canvas, row.qty, xPrice, baseY, cellTextPaint)
+          drawRightText(canvas, row.price, xTotal, baseY, cellTextPaint)
+          drawRightText(canvas, row.total, xEnd, baseY, cellBoldPaint)
+          y += row.rowH
+        }
       }
 
-      val baseY = y + 11.2f
-      val srW = cellBoldPaint.measureText(sr)
-      canvas.drawText(sr, xSr + (colSrW - srW) / 2f, baseY, cellBoldPaint)
-
-      canvas.save()
-      canvas.translate(xName + 4f, y + 2f)
-      nameLayout.draw(canvas)
-      canvas.restore()
-
-      drawRightText(canvas, qty, xPrice, baseY, cellTextPaint)
-      drawRightText(canvas, price, xTotal, baseY, cellTextPaint)
-      drawRightText(canvas, total, xEnd, baseY, cellBoldPaint)
-
-      y += rowH
-      rowsOnPage += 1
+      val isLastGroup = idx == pageGroups.size - 1
+      if (!isLastGroup || needsExtraFooterPage) {
+        pdf.finishPage(currentPage!!)
+      }
     }
 
-    if (items.length() == 0) {
-      val emptyH = 18f
-      canvas.drawRect(xSr, y, xEnd, y + emptyH, borderPaint)
-      canvas.drawText("No items entered", xName + 4f, y + 12f, labelPaint)
-      y += emptyH
+    if (needsExtraFooterPage) {
+      val started = startNewPage(totalPages, includeCustomer = false)
+      currentPage = started.first
+      y = started.second
     }
-
-    // Grand Total row in table footer
-    if (y + 42f > bottomLimit && rowsOnPage > 0) {
-      pdf.finishPage(currentPage)
-      pageNum += 1
-      val next = startNewPage(pageNum, includeCustomer = false)
-      currentPage = next.first
-      y = next.second
-      canvas = currentPage.canvas
-    }
+    canvas = currentPage!!.canvas
 
     val footH = 17f
     canvas.drawRect(xSr, y, xEnd, y + footH, footerBgPaint)

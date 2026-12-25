@@ -36,7 +36,8 @@ body {
 }
 
 .print-only-block,
-.print-cell-text {
+.print-cell-text,
+.print-pages-root {
   display: none;
 }
 
@@ -991,6 +992,24 @@ textarea:focus {
     line-height: 1.2;
   }
 
+  .screen-sheet {
+    display: none !important;
+  }
+
+  #printPagesRoot {
+    display: block !important;
+  }
+
+  .print-page {
+    break-after: page;
+    page-break-after: always;
+  }
+
+  .print-page:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+
   .page-wrap {
     margin: 0 !important;
     padding: 0 !important;
@@ -1052,8 +1071,16 @@ textarea:focus {
   .print-date-text {
     font-size: 12px !important;
     font-weight: 600;
-    padding: 2px 0;
+    padding: 2px 0 0;
     white-space: nowrap;
+  }
+
+  .print-page-number {
+    font-size: 11px !important;
+    font-weight: 700;
+    color: var(--navy);
+    white-space: nowrap;
+    line-height: 1.15;
   }
 
   .customer-grid {
@@ -1102,6 +1129,10 @@ textarea:focus {
   .items-table td {
     padding: 1px 4px;
     height: auto;
+  }
+
+  .items-tfoot {
+    display: table-row-group;
   }
 
   .items-tfoot td {

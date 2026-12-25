@@ -242,6 +242,262 @@
     });
 
     updateCountsAndStatus(totalFilled, totals.totalQty, formattedGrand);
+    renderPrintPages();
+  }
+
+  function renderPrintPages() {
+    const root = el('printPagesRoot');
+    if (!root) return;
+    root.innerHTML = '';
+
+    const totals = Calc.computeQuotationTotals(state.items);
+    const filledRows = [];
+    let serial = 0;
+    state.items.forEach((item, idx) => {
+      const name = String((item && item.name) || '').trim();
+      const linePaise = totals.lineTotalsPaise[idx] || 0;
+      if (!name && linePaise === 0) return;
+      serial += 1;
+      const qty = Calc.parseNonNegative(item && item.qty);
+      const rawPrice = String((item && item.price) ?? '').trim();
+      filledRows.push({
+        sr: String(serial),
+        name: name || 'Item',
+        qty: String(qty),
+        price: rawPrice || String(Calc.parseNonNegative(item && item.price)),
+        total: Calc.formatInr(linePaise),
+      });
+    });
+
+    const pagesRows = [];
+    if (filledRows.length === 0) {
+      pagesRows.push([]);
+    } else {
+      for (let i = 0; i < filledRows.length; i += 28) {
+        pagesRows.push(filledRows.slice(i, i + 28));
+      }
+    }
+
+    const totalPages = pagesRows.length;
+    const formattedDate = Calc.formatDateDDMMYYYY(state.quoteDate || todayDateString());
+    const customerText = String(state.customerDetails || '').trim() || '—';
+    const noteText = String(state.note || '').trim();
+
+    pagesRows.forEach((chunk, pageIdx) => {
+      const pageNum = pageIdx + 1;
+      const isLastPage = pageNum === totalPages;
+
+      const article = document.createElement('article');
+      article.className = 'quote-sheet print-page';
+
+      // Header
+      const header = document.createElement('div');
+      header.className = 'quote-header';
+
+      const left = document.createElement('div');
+      const badge = document.createElement('div');
+      badge.className = 'estimate-badge';
+      badge.textContent = 'QUOTATION / ESTIMATE ONLY · NOT AN OFFICIAL BILL';
+      const title = document.createElement('h2');
+      title.className = 'shop-title';
+      title.textContent = 'Kashish Night Wear';
+      left.appendChild(badge);
+      left.appendChild(title);
+
+      const meta = document.createElement('div');
+      meta.className = 'quote-meta';
+
+      const noField = document.createElement('div');
+      noField.className = 'meta-field';
+      const noLabel = document.createElement('span');
+      noLabel.textContent = 'Quotation No.';
+      const noVal = document.createElement('div');
+      noVal.className = 'meta-readonly';
+      noVal.textContent = String(state.quoteNo || '1');
+      noField.appendChild(noLabel);
+      noField.appendChild(noVal);
+
+      const dateField = document.createElement('div');
+      dateField.className = 'meta-field';
+      const dateLabel = document.createElement('span');
+      dateLabel.textContent = 'Date';
+      const dateVal = document.createElement('div');
+      dateVal.className = 'print-date-text';
+      dateVal.textContent = formattedDate;
+      const pageVal = document.createElement('div');
+      pageVal.className = 'print-page-number';
+      pageVal.textContent = `Page ${pageNum} of ${totalPages}`;
+      dateField.appendChild(dateLabel);
+      dateField.appendChild(dateVal);
+      dateField.appendChild(pageVal);
+
+      meta.appendChild(noField);
+      meta.appendChild(dateField);
+      header.appendChild(left);
+      header.appendChild(meta);
+      article.appendChild(header);
+
+      // Customer on Page 1
+      if (pageIdx === 0) {
+        const custSection = document.createElement('section');
+        custSection.className = 'customer-section';
+        const custGrid = document.createElement('div');
+        custGrid.className = 'customer-grid';
+        const custField = document.createElement('div');
+        custField.className = 'field';
+        const custSpan = document.createElement('span');
+        custSpan.textContent = 'Customer Name & Address';
+        const custBody = document.createElement('div');
+        custBody.className = 'print-only-block';
+        custBody.textContent = customerText;
+        custField.appendChild(custSpan);
+        custField.appendChild(custBody);
+        custGrid.appendChild(custField);
+        custSection.appendChild(custGrid);
+        article.appendChild(custSection);
+      }
+
+      // Items table
+      const itemsSection = document.createElement('section');
+      itemsSection.className = 'items-section';
+      const tableWrap = document.createElement('div');
+      tableWrap.className = 'table-wrap';
+      const table = document.createElement('table');
+      table.className = 'items-table';
+
+      const thead = document.createElement('thead');
+      thead.innerHTML = `
+        <tr>
+          <th class="col-sr">Sr. No.</th>
+          <th class="col-name">Item Name</th>
+          <th class="col-qty">Quantity</th>
+          <th class="col-price">Price (₹)</th>
+          <th class="col-total">Total (₹)</th>
+        </tr>
+      `;
+      table.appendChild(thead);
+
+      const tbody = document.createElement('tbody');
+      if (chunk.length === 0) {
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.colSpan = 5;
+        td.textContent = 'No items entered';
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+      } else {
+        chunk.forEach((row) => {
+          const tr = document.createElement('tr');
+
+          const tdSr = document.createElement('td');
+          tdSr.className = 'col-sr';
+          tdSr.textContent = row.sr;
+
+          const tdName = document.createElement('td');
+          tdName.className = 'col-name';
+          const sName = document.createElement('span');
+          sName.className = 'print-cell-text print-name-text';
+          sName.textContent = row.name;
+          tdName.appendChild(sName);
+
+          const tdQty = document.createElement('td');
+          tdQty.className = 'col-qty';
+          const sQty = document.createElement('span');
+          sQty.className = 'print-cell-text print-num-text';
+          sQty.textContent = row.qty;
+          tdQty.appendChild(sQty);
+
+          const tdPrice = document.createElement('td');
+          tdPrice.className = 'col-price';
+          const sPrice = document.createElement('span');
+          sPrice.className = 'print-cell-text print-num-text';
+          sPrice.textContent = row.price;
+          tdPrice.appendChild(sPrice);
+
+          const tdTotal = document.createElement('td');
+          tdTotal.className = 'col-total';
+          const sTotal = document.createElement('span');
+          sTotal.className = 'row-total-text';
+          sTotal.textContent = row.total;
+          tdTotal.appendChild(sTotal);
+
+          tr.appendChild(tdSr);
+          tr.appendChild(tdName);
+          tr.appendChild(tdQty);
+          tr.appendChild(tdPrice);
+          tr.appendChild(tdTotal);
+          tbody.appendChild(tr);
+        });
+      }
+      table.appendChild(tbody);
+
+      // Print Total Quantity & Grand Total ONLY at the very end when all items are done
+      if (isLastPage) {
+        const tfoot = document.createElement('tfoot');
+        tfoot.className = 'items-tfoot';
+        const ftr = document.createElement('tr');
+        ftr.className = 'grand-total-row';
+
+        const tdLabel = document.createElement('td');
+        tdLabel.colSpan = 2;
+        tdLabel.className = 'tfoot-label';
+        tdLabel.textContent = 'Grand Total';
+
+        const tdQtyTotal = document.createElement('td');
+        tdQtyTotal.className = 'num-cell';
+        const strongQty = document.createElement('strong');
+        strongQty.textContent = String(totals.totalQty);
+        tdQtyTotal.appendChild(strongQty);
+
+        const tdBlank = document.createElement('td');
+
+        const tdGrand = document.createElement('td');
+        tdGrand.className = 'col-total';
+        const strongGrand = document.createElement('strong');
+        strongGrand.textContent = Calc.formatInr(totals.grandTotalPaise);
+        tdGrand.appendChild(strongGrand);
+
+        ftr.appendChild(tdLabel);
+        ftr.appendChild(tdQtyTotal);
+        ftr.appendChild(tdBlank);
+        ftr.appendChild(tdGrand);
+        tfoot.appendChild(ftr);
+        table.appendChild(tfoot);
+      }
+
+      tableWrap.appendChild(table);
+      itemsSection.appendChild(tableWrap);
+      article.appendChild(itemsSection);
+
+      if (isLastPage) {
+        const summary = document.createElement('section');
+        summary.className = 'summary-section';
+        const notesBox = document.createElement('div');
+        notesBox.className = 'notes-box';
+
+        if (noteText) {
+          const noteWrap = document.createElement('div');
+          noteWrap.className = 'field';
+          const noteLabel = document.createElement('span');
+          noteLabel.textContent = 'Notes / Validity (optional)';
+          const noteBody = document.createElement('div');
+          noteBody.className = 'print-only-block';
+          noteBody.textContent = noteText;
+          noteWrap.appendChild(noteLabel);
+          noteWrap.appendChild(noteBody);
+          notesBox.appendChild(noteWrap);
+        }
+
+        const disc = document.createElement('p');
+        disc.className = 'disclaimer';
+        disc.innerHTML = '<strong>Disclaimer:</strong> This document is a <strong>Quotation / Rough Estimate only</strong> and is <strong>not</strong> an official tax invoice or legal bill.';
+        notesBox.appendChild(disc);
+        summary.appendChild(notesBox);
+        article.appendChild(summary);
+      }
+
+      root.appendChild(article);
+    });
   }
 
   function renderItems({ focusIndex = null } = {}) {
@@ -401,6 +657,7 @@
     const noteText = String(state.note || '').trim();
     el('notePrintMirror').textContent = noteText;
     el('noteFieldWrap').classList.toggle('note-empty', !noteText);
+    renderPrintPages();
   }
 
   function hasQuoteContent(q = state) {
@@ -709,8 +966,15 @@
       const qDateLine = document.createElement('div');
       qDateLine.innerHTML = '<strong>Date:</strong> ';
       qDateLine.appendChild(document.createTextNode(Calc.formatDateDDMMYYYY(target.quoteDate || todayDateString())));
+      const previewPages = Math.max(1, Math.ceil((totals.totalItems || 0) / 28));
+      const qPageLine = document.createElement('div');
+      qPageLine.style.fontSize = '0.85rem';
+      qPageLine.style.fontWeight = '700';
+      qPageLine.style.color = '#1e3a8a';
+      qPageLine.textContent = `Page 1 of ${previewPages}`;
       right.appendChild(qNoLine);
       right.appendChild(qDateLine);
+      right.appendChild(qPageLine);
 
       header.appendChild(left);
       header.appendChild(right);
@@ -1129,6 +1393,7 @@
       if (e.target === el('previewModal')) el('previewModal').classList.add('hidden');
     });
     function triggerPrint() {
+      renderPrintPages();
       if (window.AndroidApp && typeof window.AndroidApp.printQuotation === 'function') {
         window.AndroidApp.printQuotation(`Kashish-Quotation-${state.quoteNo}`);
       } else {
@@ -1544,6 +1809,7 @@
   syncWithServer({ allocateIfNeeded: needsServerAllocation });
   connectLiveEvents();
 
+  window.addEventListener('beforeprint', renderPrintPages);
   window.addEventListener('online', () => {
     syncWithServer({ allocateIfNeeded: Boolean(state.pendingServerAllocation) });
   });
