@@ -212,6 +212,13 @@ function createQuotationServer(options = {}) {
           return;
         }
 
+        if (req.method === 'POST' && pathname === '/api/reset') {
+          const result = await store.resetAll();
+          broadcast('app_reset', result);
+          sendJson(res, 200, { ...result, mode: store.mode });
+          return;
+        }
+
         if (req.method === 'POST' && pathname === '/api/quotations') {
           const body = await readJsonBody(req);
           if (!body || !String(body.quoteNo || '').trim()) {

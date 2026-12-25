@@ -220,6 +220,15 @@ test('multi-device API allocates unique sequential quotation numbers and syncs q
     const netInfo = await fetch(`${base}/api/network-info`).then((r) => r.json());
     assert.equal(netInfo.mode, 'local-json');
     assert.ok(Array.isArray(netInfo.urls));
+
+    const resetRes = await fetch(`${base}/api/reset`, { method: 'POST', body: '{}' }).then((r) => r.json());
+    assert.equal(resetRes.lastQuoteNo, 0);
+    assert.equal(resetRes.quotations.length, 0);
+    assert.equal(resetRes.customers.length, 0);
+    assert.ok(Boolean(resetRes.resetEpoch));
+
+    const nextAfterReset = await fetch(`${base}/api/counter/next`, { method: 'POST', body: '{}' }).then((r) => r.json());
+    assert.equal(nextAfterReset.quoteNo, '1');
   } finally {
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(tempDir, { recursive: true, force: true });

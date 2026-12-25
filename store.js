@@ -23,12 +23,13 @@ function createJsonStore(dataFile = DEFAULT_DATA_FILE) {
       const lastQuoteNo = Number.parseInt(String((parsed && parsed.lastQuoteNo) ?? 0), 10);
       return {
         lastQuoteNo: Number.isFinite(lastQuoteNo) && lastQuoteNo >= 0 ? lastQuoteNo : 0,
+        resetEpoch: String((parsed && parsed.resetEpoch) || ''),
         quotations: Array.isArray(parsed && parsed.quotations) ? parsed.quotations : [],
         customers: Array.isArray(parsed && parsed.customers) ? parsed.customers : [],
       };
     } catch (err) {
       if (err && err.code === 'ENOENT') {
-        return { lastQuoteNo: 0, quotations: [], customers: [] };
+        return { lastQuoteNo: 0, resetEpoch: '', quotations: [], customers: [] };
       }
       throw err;
     }
@@ -46,8 +47,16 @@ function createJsonStore(dataFile = DEFAULT_DATA_FILE) {
     async init() {
       await enqueue(async () => {
         if (!fs.existsSync(dataFile)) {
-          await writeDataUnsafe({ lastQuoteNo: 0, quotations: [], customers: [] });
+          await writeDataUnsafe({ lastQuoteNo: 0, resetEpoch: '', quotations: [], customers: [] });
         }
+      });
+    },
+    async resetAll() {
+      return enqueue(async () => {
+        const resetEpoch = String(Date.now());
+        const fresh = { lastQuoteNo: 0, resetEpoch, quotations: [], customers: [] };
+        await writeDataUnsafe(fresh);
+        return fresh;
       });
     },
     async getSnapshot() {
@@ -194,9 +203,14 @@ function createPostgresStore(databaseUrl) {
     }));
   }
 
+  async function readMetaValue(key, client = pool) {
+    const { rows } = await client.query(`SELECT value FROM qtn_meta WHERE key = $1`, [key]);
+    return rows[0] ? String(rows[0].value) : '';
+  }
+
   async function readLastQuoteNo(client = pool) {
-    const { rows } = await client.query(`SELECT value FROM qtn_meta WHERE key = 'last_quote_no'`);
-    const n = rows[0] ? Number.parseInt(rows[0].value, 10) : 0;
+    const raw = await readMetaValue('last_quote_no', client);
+    const n = raw ? Number.parseInt(raw, 10) : 0;
     return Number.isFinite(n) && n >= 0 ? n : 0;
   }
 
@@ -229,17 +243,31 @@ function createPostgresStore(databaseUrl) {
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
         INSERT INTO qtn_meta (key, value)
-        VALUES ('last_quote_no', '0')
+        VALUES ('last_quote_no', '0'), ('reset_epoch', '')
         ON CONFLICT (key) DO NOTHING;
       `);
     },
     async getSnapshot() {
-      const [lastQuoteNo, quotations, customers] = await Promise.all([
+      const [lastQuoteNo, resetEpoch, quotations, customers] = await Promise.all([
         readLastQuoteNo(),
+        readMetaValue('reset_epoch'),
         listQuotations(),
         listCustomers(),
       ]);
-      return { lastQuoteNo, quotations, customers };
+      return { lastQuoteNo, resetEpoch, quotations, customers };
+    },
+    async resetAll() {
+      const resetEpoch = String(Date.now());
+      await pool.query('TRUNCATE TABLE qtn_quotations, qtn_customers');
+      await pool.query(
+        `
+        INSERT INTO qtn_meta (key, value)
+        VALUES ('last_quote_no', '0'), ('reset_epoch', $1)
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+      `,
+        [resetEpoch]
+      );
+      return { lastQuoteNo: 0, resetEpoch, quotations: [], customers: [] };
     },
     async ensureMinCounter(minNo) {
       const parsedMin = Number.parseInt(String(minNo || 0), 10);

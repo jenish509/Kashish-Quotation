@@ -9,6 +9,7 @@
   const DEVICE_LABEL_KEY = 'kashish_device_label_v1';
   const PENDING_QUOTES_KEY = 'kashish_pending_quotes_v1';
   const PENDING_CUSTOMERS_KEY = 'kashish_pending_customers_v1';
+  const RESET_EPOCH_KEY = 'kashish_reset_epoch_v1';
 
   const el = (id) => document.getElementById(id);
 
@@ -1348,8 +1349,69 @@
     });
   }
 
+  function getLocalResetEpoch() {
+    try {
+      return localStorage.getItem(RESET_EPOCH_KEY) || '';
+    } catch {
+      return '';
+    }
+  }
+
+  function setLocalResetEpoch(epoch) {
+    try {
+      localStorage.setItem(RESET_EPOCH_KEY, String(epoch || ''));
+    } catch {
+      // ignore
+    }
+  }
+
+  async function applyServerReset(newEpoch) {
+    setLocalResetEpoch(newEpoch);
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(HISTORY_KEY);
+      localStorage.removeItem(CUSTOMERS_KEY);
+      localStorage.removeItem(PENDING_QUOTES_KEY);
+      localStorage.removeItem(PENDING_CUSTOMERS_KEY);
+      localStorage.setItem(COUNTER_KEY, '1');
+    } catch {
+      // ignore
+    }
+    historyList = [];
+    customersList = [];
+    editingHistoryMode = false;
+    stashedDraft = null;
+    needsServerAllocation = false;
+    const alloc = await allocateNextQuoteNoFromServer();
+    applyStateToForm(
+      {
+        quoteNo: alloc.quoteNo,
+        quoteDate: todayDateString(),
+        customerDetails: '',
+        customerPhone: '',
+        note: '',
+        items: [createEmptyItem(), createEmptyItem(), createEmptyItem()],
+      },
+      { focusIndex: 0 }
+    );
+    saveDraft();
+    el('historyModal')?.classList.add('hidden');
+    el('customersModal')?.classList.add('hidden');
+    refreshCountsFromCurrentState();
+    showToast(`App reset — starting at Quotation #${alloc.quoteNo}`);
+  }
+
   async function syncWithServer({ allocateIfNeeded = false } = {}) {
     try {
+      const preSnap = await apiJson('/api/sync');
+      syncOnline = true;
+      serverMode = preSnap.mode || serverMode;
+
+      if (preSnap.resetEpoch && preSnap.resetEpoch !== getLocalResetEpoch()) {
+        await applyServerReset(preSnap.resetEpoch);
+        return;
+      }
+
       await flushPendingSyncQueue();
       const bootstrapPayload = {
         minCounter: needsServerAllocation ? 0 : Number.parseInt(String(state.quoteNo || 0), 10) || 0,
@@ -1362,6 +1424,9 @@
       });
       syncOnline = true;
       serverMode = snap.mode || serverMode;
+      if (snap.resetEpoch) {
+        setLocalResetEpoch(snap.resetEpoch);
+      }
 
       if (Array.isArray(snap.quotations)) {
         historyList = snap.quotations;
@@ -1441,6 +1506,16 @@
             el('customerSearchInput')?.dispatchEvent(new Event('input'));
           }
           refreshCountsFromCurrentState();
+        }
+      } catch {
+        // ignore
+      }
+    });
+    eventSource.addEventListener('app_reset', (e) => {
+      try {
+        const data = JSON.parse(e.data || '{}');
+        if (data.resetEpoch && data.resetEpoch !== getLocalResetEpoch()) {
+          applyServerReset(data.resetEpoch);
         }
       } catch {
         // ignore
