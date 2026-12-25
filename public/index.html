@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#1e3a8a" />
+  <title>Kashish Night Wear — Quotation Maker</title>
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar no-print">
+    <div class="topbar-inner">
+      <div class="brand">
+        <img src="./icon.svg" alt="" class="brand-logo" />
+        <div>
+          <h1>Kashish Night Wear — Quotation Maker</h1>
+          <p class="brand-sub">Create quick price quotations (Estimates only — not an official bill)</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button type="button" id="btnDevices" class="btn btn-secondary">📱 Sync <span id="syncDot" class="sync-dot"></span></button>
+        <button type="button" id="btnHistory" class="btn btn-secondary">📋 History <span id="historyCount" class="pill-count">0</span></button>
+        <button type="button" id="btnCustomers" class="btn btn-secondary">👥 Customers <span id="customerCount" class="pill-count">0</span></button>
+        <button type="button" id="btnSaveQuote" class="btn btn-secondary">💾 Save</button>
+        <button type="button" id="btnNewQuote" class="btn btn-secondary">🔄 New</button>
+        <button type="button" id="btnPreview" class="btn btn-secondary">👁 Preview</button>
+        <button type="button" id="btnWhatsApp" class="btn btn-whatsapp">💬 WhatsApp</button>
+        <button type="button" id="btnPrint" class="btn btn-primary">🖨 Print / PDF</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="page-wrap">
+    <!-- Live Counter Status Strip (screen only) -->
+    <div class="counter-strip no-print" aria-live="polite">
+      <div class="counter-strip-left">
+        <span id="syncStatusBadge" class="sync-badge sync-online">🟢 Synced</span>
+        <span id="a5FitBadge" class="fit-badge fit-ok">A5 Page 1: 0 / 28 items</span>
+        <span id="editModeBadge" class="edit-mode-badge hidden">
+          <span id="editModeText">Editing Saved Quotation</span>
+          <button type="button" id="btnReturnLatest" class="btn-inline-link">Back to Draft</button>
+        </span>
+      </div>
+      <div class="counter-strip-right">
+        <span class="strip-stat">Qty: <strong id="stripQty">0</strong></span>
+        <span class="strip-stat strip-total">Total: <strong id="stripGrandTotal">₹0.00</strong></span>
+      </div>
+    </div>
+
+    <article class="quote-sheet">
+      <!-- Quotation Header -->
+      <div class="quote-header">
+        <div>
+          <div class="estimate-badge">QUOTATION / ESTIMATE ONLY · NOT AN OFFICIAL BILL</div>
+          <h2 class="shop-title">Kashish Night Wear</h2>
+          <p class="shop-sub">Approximate Price Estimate</p>
+        </div>
+
+        <div class="quote-meta">
+          <div class="meta-field">
+            <span>Quotation No.</span>
+            <div id="quoteNoDisplay" class="meta-readonly" aria-label="Quotation Number">1</div>
+          </div>
+          <label class="meta-field">
+            <span>Date</span>
+            <input id="quoteDate" type="date" />
+          </label>
+        </div>
+      </div>
+
+      <!-- Customer Name & Address Text Area -->
+      <section class="customer-section">
+        <div class="customer-grid">
+          <div class="field customer-field-wrap">
+            <div class="field-header-row">
+              <label for="customerDetails">Customer Name &amp; Address</label>
+              <div class="customer-quick-actions no-print">
+                <button type="button" id="btnPickCustomer" class="btn-chip">👥 Pick Saved</button>
+                <button type="button" id="btnSaveCustomer" class="btn-chip btn-chip-accent">💾 Save Customer</button>
+              </div>
+            </div>
+            <textarea
+              id="customerDetails"
+              class="no-print"
+              rows="3"
+              placeholder="Write customer name and full address here (or type to match saved customers)..."
+            ></textarea>
+            <div id="customerSuggestBox" class="customer-suggest-box hidden no-print" role="listbox" aria-label="Matching saved customers"></div>
+            <div id="customerPrintMirror" class="print-only-block"></div>
+          </div>
+
+          <label class="field no-print">
+            <span>Customer WhatsApp / Phone (optional)</span>
+            <input
+              id="customerPhone"
+              type="tel"
+              placeholder="e.g. 9876543210 (for direct WhatsApp)"
+            />
+          </label>
+        </div>
+      </section>
+
+      <!-- Items Table -->
+      <section class="items-section" aria-label="Quotation items">
+        <div class="table-wrap">
+          <table class="items-table">
+            <thead>
+              <tr>
+                <th class="col-sr">Sr. No.</th>
+                <th class="col-name">Item Name</th>
+                <th class="col-qty">Quantity</th>
+                <th class="col-price">Price (₹)</th>
+                <th class="col-total">Total (₹)</th>
+                <th class="col-action no-print" aria-label="Remove"></th>
+              </tr>
+            </thead>
+            <tbody id="itemsBody">
+              <!-- Rows rendered dynamically -->
+            </tbody>
+            <tfoot class="items-tfoot">
+              <tr class="grand-total-row">
+                <td colspan="2" class="tfoot-label">Grand Total</td>
+                <td class="num-cell"><strong id="tfootQtyCount">0</strong></td>
+                <td></td>
+                <td class="col-total"><strong id="tfootGrandTotal">₹0.00</strong></td>
+                <td class="col-action no-print"></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+
+        <div class="add-row-bar no-print">
+          <button type="button" id="btnAddItem" class="btn btn-add">+ Add Item</button>
+          <span class="hint">Tip: Press Enter across Item → Qty → Price to quickly add the next row</span>
+        </div>
+      </section>
+
+      <!-- Notes & Disclaimer -->
+      <section class="summary-section">
+        <div class="notes-box">
+          <label id="noteFieldWrap" class="field">
+            <span>Notes / Validity (optional)</span>
+            <input
+              id="quoteNote"
+              class="no-print"
+              type="text"
+              placeholder="e.g. Estimate valid for 7 days. Rates subject to stock."
+            />
+            <div id="notePrintMirror" class="print-only-block"></div>
+          </label>
+          <p class="disclaimer">
+            <strong>Disclaimer:</strong> This document is a <strong>Quotation / Rough Estimate only</strong> and is
+            <strong>not</strong> an official tax invoice or legal bill.
+          </p>
+        </div>
+      </section>
+    </article>
+  </main>
+
+  <!-- Multi-Device & Phone Connection Modal -->
+  <div id="devicesModal" class="preview-modal hidden no-print" role="dialog" aria-modal="true" aria-labelledby="devicesModalTitle">
+    <div class="preview-card modal-card-wide">
+      <div class="preview-toolbar">
+        <div>
+          <h2 id="devicesModalTitle">Multi-Device Sync &amp; Phone Connect</h2>
+          <p class="modal-sub">Use Laptop &amp; multiple phones simultaneously with shared Quotation Numbers</p>
+        </div>
+        <button type="button" id="btnCloseDevices" class="btn-close-modal" aria-label="Close devices">✕</button>
+      </div>
+
+      <div class="saved-card" style="margin-bottom: 12px;">
+        <div class="saved-card-top">
+          <div>
+            <div class="saved-card-title">Sync Status: <span id="deviceModalStatus">Checking...</span></div>
+            <div class="saved-card-meta">Storage: <strong id="deviceStorageMode">Shared Server</strong></div>
+          </div>
+          <button type="button" id="btnSyncNow" class="btn btn-add btn-sm">🔄 Sync Now</button>
+        </div>
+        <form id="deviceLabelForm" class="device-form-row">
+          <label class="field" style="flex: 1;">
+            <span>This Device Name (shown in saved history)</span>
+            <input id="deviceLabelInput" type="text" maxlength="40" placeholder="e.g. Counter Laptop or Papa Phone" />
+          </label>
+          <button type="submit" class="btn btn-chip btn-chip-accent" style="align-self: flex-end; height: 40px;">Save Name</button>
+        </form>
+      </div>
+
+      <div id="androidServerCard" class="saved-card hidden" style="margin-bottom: 12px;">
+        <div class="saved-card-title">Android App Server Connection</div>
+        <p class="saved-card-meta">Default is your laptop Wi-Fi IP. Change to a Render URL anytime for mobile data access:</p>
+        <form id="androidServerForm" class="device-form-row">
+          <label class="field" style="flex: 1;">
+            <span>Server URL</span>
+            <input id="androidServerUrlInput" type="url" placeholder="http://192.168.0.106:3001/" />
+          </label>
+          <button type="submit" class="btn btn-add btn-sm" style="align-self: flex-end; height: 40px;">Connect</button>
+        </form>
+      </div>
+
+      <div class="saved-card">
+        <div class="saved-card-title">Open on Other Phones (Same Shop Wi-Fi)</div>
+        <p class="saved-card-meta">Open any link below in Chrome/Safari on your phones while connected to the same Wi-Fi:</p>
+        <div id="lanUrlsList" class="lan-urls-list"></div>
+        <p class="saved-card-meta">Want access from outside the shop (mobile data)? Deploy this folder to Render with a Neon <code>DATABASE_URL</code>.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Saved Quotations History Modal -->
+  <div id="historyModal" class="preview-modal hidden no-print" role="dialog" aria-modal="true" aria-labelledby="historyModalTitle">
+    <div class="preview-card modal-card-wide">
+      <div class="preview-toolbar">
+        <div>
+          <h2 id="historyModalTitle">Saved Quotations History</h2>
+          <p class="modal-sub">Search, preview, reprint, WhatsApp, or copy past quotations</p>
+        </div>
+        <button type="button" id="btnCloseHistory" class="btn-close-modal" aria-label="Close history">✕</button>
+      </div>
+      <div class="modal-search-bar">
+        <input id="historySearchInput" type="search" placeholder="Search by Quotation No., customer name, phone, or item..." />
+      </div>
+      <div id="historyList" class="modal-list"></div>
+    </div>
+  </div>
+
+  <!-- Customer Directory Modal -->
+  <div id="customersModal" class="preview-modal hidden no-print" role="dialog" aria-modal="true" aria-labelledby="customersModalTitle">
+    <div class="preview-card modal-card-wide">
+      <div class="preview-toolbar">
+        <div>
+          <h2 id="customersModalTitle">Saved Customer Directory</h2>
+          <p class="modal-sub">Click a customer to fill their Name, Address &amp; WhatsApp into the quotation</p>
+        </div>
+        <button type="button" id="btnCloseCustomers" class="btn-close-modal" aria-label="Close customers">✕</button>
+      </div>
+
+      <form id="customerForm" class="customer-form-box">
+        <input type="hidden" id="custFormId" value="" />
+        <div class="customer-form-grid">
+          <label class="field">
+            <span>Customer / Shop Name *</span>
+            <input id="custFormName" type="text" required placeholder="e.g. Ramesh Garments" />
+          </label>
+          <label class="field">
+            <span>WhatsApp / Phone</span>
+            <input id="custFormPhone" type="tel" placeholder="e.g. 9876543210" />
+          </label>
+        </div>
+        <label class="field">
+          <span>Address / City</span>
+          <textarea id="custFormAddress" rows="2" placeholder="Shop no., market, city..."></textarea>
+        </label>
+        <div class="customer-form-actions">
+          <button type="submit" id="btnSaveCustomerForm" class="btn btn-add btn-sm">💾 Save Customer</button>
+          <button type="button" id="btnCancelCustomerEdit" class="btn btn-ghost btn-sm hidden">Cancel Edit</button>
+        </div>
+      </form>
+
+      <div class="modal-search-bar">
+        <input id="customerSearchInput" type="search" placeholder="Search saved customers by name, address, or phone..." />
+      </div>
+      <div id="customersList" class="modal-list"></div>
+    </div>
+  </div>
+
+  <!-- In-App Quotation Preview Modal -->
+  <div id="previewModal" class="preview-modal hidden no-print" role="dialog" aria-modal="true" aria-labelledby="previewModalTitle">
+    <div class="preview-card">
+      <div class="preview-toolbar">
+        <h2 id="previewModalTitle">Quotation Preview</h2>
+        <div class="preview-actions">
+          <button type="button" id="btnPreviewPrint" class="btn btn-add btn-sm">🖨 Print / Save PDF</button>
+          <button type="button" id="btnClosePreview" class="btn btn-close-modal">✕</button>
+        </div>
+      </div>
+      <div id="previewContent" class="preview-paper"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="./quotation-calc.js"></script>
+  <script src="./pdf-export.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+node_modules/
+data/
+.env
+.env.local
+.neon
+*.log
+*.apk
+*.jks
+*.keystore
+keystore.properties
+android-app/.gradle/
+android-app/local.properties
+android-app/app/build/
+android-app/app/src/main/assets/web/

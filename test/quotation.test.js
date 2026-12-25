@@ -1,0 +1,227 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { createQuotationServer } = require('../server');
+const { buildPdfFromJpegPages } = require('../public/pdf-export');
+const {
+  computeItemTotalPaise,
+  computeQuotationTotals,
+  formatInr,
+  buildWhatsAppQuotationText,
+  buildWhatsAppUrl,
+  getNextQuoteNumber,
+  upsertQuotationHistory,
+  filterQuotationHistory,
+  formatCustomerBlock,
+  parseCustomerBlock,
+  upsertCustomer,
+  filterCustomers,
+} = require('../public/quotation-calc');
+
+test('computes per-item totals and grand total accurately in paise', () => {
+  assert.equal(computeItemTotalPaise(3, 450), 135000);
+  assert.equal(computeItemTotalPaise(1.5, 199.5), 29925);
+  assert.equal(computeItemTotalPaise('', 500), 0);
+  assert.equal(computeItemTotalPaise(-2, 500), 0);
+
+  const summary = computeQuotationTotals([
+    { name: 'Cotton Nighty', qty: '2', price: '499.50' },
+    { name: 'Kurti Set', qty: '3', price: '850' },
+    { name: '', qty: '1', price: '' },
+  ]);
+
+  assert.equal(summary.totalItems, 2);
+  assert.equal(summary.totalQty, 5);
+  assert.deepEqual(summary.lineTotalsPaise, [99900, 255000, 0]);
+  assert.equal(summary.grandTotalPaise, 354900);
+  assert.equal(formatInr(summary.grandTotalPaise), '₹3,549.00');
+});
+
+test('formats WhatsApp quotation text marked as Quotation Only (not an official bill)', () => {
+  const msg = buildWhatsAppQuotationText({
+    shopName: 'Kashish Night Wear',
+    quoteNo: 'QTN-101',
+    quoteDate: '2026-12-25',
+    customerDetails: 'Ramesh Bhai\nMain Market, Surat',
+    items: [
+      { name: 'Night Suit L', qty: 4, price: 350 },
+      { name: 'Printed Gown', qty: 2, price: 600 },
+    ],
+    note: 'Valid for 5 days',
+  });
+
+  assert.ok(msg.includes('Kashish Night Wear'));
+  assert.ok(msg.includes('QUOTATION / ESTIMATE'));
+  assert.ok(msg.includes('Not an Official Bill'));
+  assert.ok(msg.includes('1. Night Suit L — 4 × ₹350.00 = *₹1,400.00*'));
+  assert.ok(msg.includes('2. Printed Gown — 2 × ₹600.00 = *₹1,200.00*'));
+  assert.ok(msg.includes('*Grand Total: ₹2,600.00*'));
+  assert.ok(msg.includes('not an official tax invoice or bill'));
+
+  const url10 = buildWhatsAppUrl('9876543210', msg);
+  assert.ok(url10.startsWith('https://wa.me/919876543210?text='));
+  const urlBlank = buildWhatsAppUrl('', msg);
+  assert.ok(urlBlank.startsWith('https://wa.me/?text='));
+});
+
+test('increments quotation number sequentially 1 -> 2 -> 3 -> 4', () => {
+  assert.equal(getNextQuoteNumber(1), '2');
+  assert.equal(getNextQuoteNumber(2), '3');
+  assert.equal(getNextQuoteNumber(3), '4');
+});
+
+test('static quotation server serves index.html, styles.css, app.js, and quotation-calc.js', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kashish-qtn-static-'));
+  const server = createQuotationServer({ dataFile: path.join(tempDir, 'db.json') });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const port = server.address().port;
+    for (const p of ['/', '/styles.css', '/app.js', '/quotation-calc.js', '/pdf-export.js', '/manifest.json', '/icon.svg']) {
+      const res = await fetch(`http://127.0.0.1:${port}${p}`);
+      assert.equal(res.status, 200, `Expected 200 for ${p}`);
+    }
+    const pdfBlob = buildPdfFromJpegPages([{ width: 100, height: 140, bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]) }]);
+    assert.equal(pdfBlob.type, 'application/pdf');
+    const pdfText = await pdfBlob.text();
+    assert.ok(pdfText.startsWith('%PDF-1.4'));
+    assert.ok(pdfText.includes('/MediaBox [0 0 419.53 595.28]'));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('upserts and filters saved quotation history without losing numeric order', () => {
+  let history = [];
+  history = upsertQuotationHistory(history, {
+    quoteNo: '9',
+    quoteDate: '2026-12-24',
+    customerDetails: 'Jenish Garments\nRing Road, Surat',
+    customerPhone: '9876543210',
+    items: [
+      { name: 'Heram Nighty', qty: '10', price: '250' },
+      { name: '', qty: '1', price: '' },
+    ],
+  });
+  history = upsertQuotationHistory(history, {
+    quoteNo: '10',
+    quoteDate: '2026-12-25',
+    customerDetails: 'Asha Collection\nAhmedabad',
+    items: [{ name: 'Cotton Gown', qty: '5', price: '400' }],
+  });
+  // Update quote 9 with new qty
+  history = upsertQuotationHistory(history, {
+    quoteNo: '9',
+    quoteDate: '2026-12-24',
+    customerDetails: 'Jenish Garments\nRing Road, Surat',
+    customerPhone: '9876543210',
+    items: [{ name: 'Heram Nighty', qty: '12', price: '250' }],
+  });
+
+  assert.equal(history.length, 2);
+  assert.equal(history[0].quoteNo, '10');
+  assert.equal(history[1].quoteNo, '9');
+  assert.equal(history[1].items.length, 1);
+  assert.equal(history[1].grandTotalPaise, 300000);
+
+  assert.equal(filterQuotationHistory(history, 'jenish').length, 1);
+  assert.equal(filterQuotationHistory(history, 'cotton gown')[0].quoteNo, '10');
+  assert.equal(filterQuotationHistory(history, '9').length, 1);
+});
+
+test('manages customer directory upsert, search, and block formatting', () => {
+  let customers = [];
+  customers = upsertCustomer(customers, {
+    name: 'Ramesh Textile',
+    address: 'Shop 12, Surat',
+    phone: '9876500001',
+  });
+  customers = upsertCustomer(customers, {
+    name: 'Anand Store',
+    address: 'Main Bazaar, Rajkot',
+    phone: '9876500002',
+  });
+  customers = upsertCustomer(customers, {
+    name: 'Ramesh Textile',
+    address: 'Shop 14, Surat',
+    phone: '9876500001',
+  });
+
+  assert.equal(customers.length, 2);
+  assert.equal(customers[0].name, 'Anand Store');
+  assert.equal(customers[1].address, 'Shop 14, Surat');
+  assert.equal(filterCustomers(customers, 'rajkot').length, 1);
+  assert.equal(filterCustomers(customers, '9876500001')[0].name, 'Ramesh Textile');
+
+  const block = formatCustomerBlock({ name: 'Ramesh Textile', address: 'Shop 14, Surat' });
+  assert.equal(block, 'Ramesh Textile\nShop 14, Surat');
+  assert.deepEqual(parseCustomerBlock(block), { name: 'Ramesh Textile', address: 'Shop 14, Surat' });
+});
+
+test('multi-device API allocates unique sequential quotation numbers and syncs quotations & customers', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kashish-qtn-api-'));
+  const server = createQuotationServer({ dataFile: path.join(tempDir, 'db.json') });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+
+    // Bootstrap existing laptop counter at 10
+    const bootRes = await fetch(`${base}/api/bootstrap`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ minCounter: 10, quotations: [], customers: [] }),
+    });
+    assert.equal(bootRes.status, 200);
+    const bootData = await bootRes.json();
+    assert.equal(bootData.lastQuoteNo, 10);
+
+    // 5 devices request new quotation numbers simultaneously
+    const allocs = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        fetch(`${base}/api/counter/next`, { method: 'POST', body: '{}' }).then((r) => r.json())
+      )
+    );
+    const allocatedNos = allocs.map((a) => a.quoteNo).sort((a, b) => Number(a) - Number(b));
+    assert.deepEqual(allocatedNos, ['11', '12', '13', '14', '15']);
+
+    // Save quotation from Phone 1 & customer from Phone 2
+    const saveQ = await fetch(`${base}/api/quotations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        quoteNo: '11',
+        quoteDate: '2026-12-25',
+        customerDetails: 'Jenish Garments\nSurat',
+        customerPhone: '9876543210',
+        deviceLabel: 'Papa Phone',
+        items: [{ name: 'Heram', qty: '10', price: '250' }],
+      }),
+    }).then((r) => r.json());
+    assert.equal(saveQ.quotation.quoteNo, '11');
+    assert.equal(saveQ.quotation.deviceLabel, 'Papa Phone');
+    assert.equal(saveQ.quotation.grandTotalPaise, 250000);
+
+    const saveC = await fetch(`${base}/api/customers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Jenish Garments', address: 'Surat', phone: '9876543210' }),
+    }).then((r) => r.json());
+    assert.equal(saveC.customers.length, 1);
+
+    const syncRes = await fetch(`${base}/api/sync`).then((r) => r.json());
+    assert.equal(syncRes.lastQuoteNo, 15);
+    assert.equal(syncRes.quotations.length, 1);
+    assert.equal(syncRes.customers.length, 1);
+
+    const netInfo = await fetch(`${base}/api/network-info`).then((r) => r.json());
+    assert.equal(netInfo.mode, 'local-json');
+    assert.ok(Array.isArray(netInfo.urls));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

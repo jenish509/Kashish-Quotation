@@ -1,0 +1,17 @@
+{
+  "name": "kashish-quotation",
+  "version": "1.0.0",
+  "description": "Standalone Quotation / Estimate builder for Kashish Night Wear (not an official tax invoice)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/quotation.test.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "pg": "^8.23.1"
+  }
+}
