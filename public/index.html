@@ -190,21 +190,20 @@
 
       <div id="androidServerCard" class="saved-card hidden" style="margin-bottom: 12px;">
         <div class="saved-card-title">Android App Server Connection</div>
-        <p class="saved-card-meta">Default is your laptop Wi-Fi IP. Change to a Render URL anytime for mobile data access:</p>
+        <p class="saved-card-meta">Connected to your live Render cloud server (syncs on mobile data, hotspot &amp; Wi-Fi):</p>
         <form id="androidServerForm" class="device-form-row">
           <label class="field" style="flex: 1;">
             <span>Server URL</span>
-            <input id="androidServerUrlInput" type="url" placeholder="http://192.168.0.106:3001/" />
+            <input id="androidServerUrlInput" type="url" placeholder="https://kashish-quotation.onrender.com/" />
           </label>
           <button type="submit" class="btn btn-add btn-sm" style="align-self: flex-end; height: 40px;">Connect</button>
         </form>
       </div>
 
       <div class="saved-card">
-        <div class="saved-card-title">Open on Other Phones (Same Shop Wi-Fi)</div>
-        <p class="saved-card-meta">Open any link below in Chrome/Safari on your phones while connected to the same Wi-Fi:</p>
+        <div class="saved-card-title">Open on Any Device (Phone / Laptop)</div>
+        <p class="saved-card-meta">Open the link below on any phone or laptop browser to share live quotations:</p>
         <div id="lanUrlsList" class="lan-urls-list"></div>
-        <p class="saved-card-meta">Want access from outside the shop (mobile data)? Deploy this folder to Render with a Neon <code>DATABASE_URL</code>.</p>
       </div>
     </div>
   </div>

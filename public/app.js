@@ -422,7 +422,7 @@
   async function apiJson(url, options = {}) {
     const fullUrl = url.startsWith('/') ? `${getApiBase()}${url}` : url;
     const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = ctrl ? setTimeout(() => ctrl.abort(), 4000) : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 25000) : null;
     try {
       const res = await fetch(fullUrl, {
         ...options,
@@ -1246,7 +1246,15 @@
         serverMode = info.mode || serverMode;
         refreshCountsFromCurrentState();
         container.innerHTML = '';
-        const urls = Array.isArray(info.urls) && info.urls.length > 0 ? info.urls : [window.location.origin];
+        const apiBase = getApiBase();
+        const isCloud =
+          window.location.hostname.endsWith('.onrender.com') ||
+          (apiBase && apiBase.startsWith('https://'));
+        const urls = isCloud
+          ? [apiBase || window.location.origin]
+          : Array.isArray(info.urls) && info.urls.length > 0
+            ? info.urls
+            : [window.location.origin];
         urls.forEach((url) => {
           const row = document.createElement('div');
           row.className = 'lan-url-row';
