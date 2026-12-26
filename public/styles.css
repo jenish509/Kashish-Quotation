@@ -895,8 +895,10 @@ textarea:focus {
   border-bottom: none;
 }
 
-.suggest-item:hover {
+.suggest-item:hover,
+.suggest-item.active {
   background: #eff6ff;
+  box-shadow: inset 3px 0 0 var(--navy);
 }
 
 .suggest-item strong {

@@ -21,6 +21,7 @@ const {
   parseCustomerBlock,
   upsertCustomer,
   filterCustomers,
+  matchCustomerSuggestions,
   hasWrittenItem,
 } = require('../public/quotation-calc');
 
@@ -394,4 +395,17 @@ test('deleting the latest saved quotation rolls back counter while deleting from
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
+});
+
+test('matchCustomerSuggestions prioritizes initial prefix matches for customer autocomplete', () => {
+  const customers = [
+    { id: '1', name: 'Asha Textiles', address: 'Ramesh Market', phone: '9000000001' },
+    { id: '2', name: 'Ramesh Garments', address: 'Ring Road', phone: '9876543210' },
+    { id: '3', name: 'Rajkot Fashion', address: 'Station Road', phone: '9111111111' },
+  ];
+  const matches = matchCustomerSuggestions(customers, 'ram');
+  assert.equal(matches.length, 2);
+  assert.equal(matches[0].name, 'Ramesh Garments');
+  assert.equal(matches[1].name, 'Asha Textiles');
+  assert.deepEqual(matchCustomerSuggestions(customers, ''), []);
 });

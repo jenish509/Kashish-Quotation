@@ -256,6 +256,26 @@
     });
   }
 
+  function matchCustomerSuggestions(customers = [], query = '', limit = 6) {
+    const q = String(query || '').trim().toLowerCase();
+    const list = Array.isArray(customers) ? customers : [];
+    if (!q) return [];
+    const prefixMatches = [];
+    const otherMatches = [];
+    for (const c of list) {
+      if (!c) continue;
+      const nameLower = String(c.name || '').toLowerCase();
+      const addrLower = String(c.address || '').toLowerCase();
+      const phoneLower = String(c.phone || '').toLowerCase();
+      if (nameLower.startsWith(q)) {
+        prefixMatches.push(c);
+      } else if (nameLower.includes(q) || addrLower.includes(q) || phoneLower.includes(q)) {
+        otherMatches.push(c);
+      }
+    }
+    return prefixMatches.concat(otherMatches).slice(0, Math.max(1, limit));
+  }
+
   function hasWrittenItem(items = []) {
     return Array.isArray(items) && items.some((i) => String((i && i.name) || '').trim().length > 0);
   }
@@ -276,6 +296,7 @@
     parseCustomerBlock,
     upsertCustomer,
     filterCustomers,
+    matchCustomerSuggestions,
     hasWrittenItem,
   };
 });

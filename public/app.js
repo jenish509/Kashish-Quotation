@@ -860,6 +860,43 @@
     }
   }
 
+  async function autoSaveCustomerFromQuotation(customerDetails, customerPhone) {
+    const parsed = Calc.parseCustomerBlock(customerDetails);
+    const cleanName = String(parsed.name || '').trim();
+    if (!cleanName || cleanName.toLowerCase() === 'walk-in customer') return;
+    const cleanAddr = String(parsed.address || '').trim();
+    const cleanPhone = String(customerPhone || '').trim();
+
+    const existing = customersList.find(
+      (c) => String((c && c.name) || '').trim().toLowerCase() === cleanName.toLowerCase()
+    );
+    if (
+      existing &&
+      (!cleanAddr || String(existing.address || '').trim() === cleanAddr) &&
+      (!cleanPhone || String(existing.phone || '').trim() === cleanPhone)
+    ) {
+      return;
+    }
+
+    const mergedRecord = {
+      id: existing && existing.id ? existing.id : undefined,
+      name: cleanName,
+      address: cleanAddr || (existing ? existing.address : ''),
+      phone: cleanPhone || (existing ? existing.phone : ''),
+    };
+    customersList = Calc.upsertCustomer(customersList, mergedRecord);
+    saveJsonList(CUSTOMERS_KEY, customersList);
+    const saved = customersList.find(
+      (c) =>
+        (mergedRecord.id && c.id === mergedRecord.id) ||
+        String((c && c.name) || '').trim().toLowerCase() === cleanName.toLowerCase()
+    );
+    refreshCountsFromCurrentState();
+    if (saved) {
+      await syncCustomerToServer(saved);
+    }
+  }
+
   async function performSingleSave({ showFeedback = false, keepalive = false } = {}) {
     const isNewDraft = !state.quoteNo || String(state.quoteNo).toLowerCase() === 'draft';
     const snapshot = {
@@ -900,6 +937,7 @@
       autoSaveState = 'saved';
       refreshCountsFromCurrentState();
       refreshVisibleQuotationLists();
+      autoSaveCustomerFromQuotation(snapshot.customerDetails, snapshot.customerPhone).catch(() => {});
       if (showFeedback) showToast(`Saved Quotation #${state.quoteNo}`);
       return true;
     } catch {
@@ -916,6 +954,7 @@
       autoSaveState = 'offline';
       refreshCountsFromCurrentState();
       refreshVisibleQuotationLists();
+      autoSaveCustomerFromQuotation(snapshot.customerDetails, snapshot.customerPhone).catch(() => {});
       if (showFeedback) {
         showToast(isNewDraft ? 'Offline — queued (Quotation No. will assign on sync)' : `Saved Quotation #${state.quoteNo} offline`);
       }
@@ -1065,43 +1104,85 @@
     el('quoteNote').value = state.note || '';
     syncPrintMirrors();
 
-    function renderCustomerSuggestions() {
+    let activeSuggestMatches = [];
+    let activeSuggestIndex = -1;
+
+    function hideCustomerSuggestions() {
       const box = el('customerSuggestBox');
       if (!box) return;
-      const query = String(el('customerDetails').value || '').split(/\r?\n/)[0].trim();
-      if (!query || customersList.length === 0) {
-        box.classList.add('hidden');
-        box.innerHTML = '';
-        return;
-      }
-      const matches = Calc.filterCustomers(customersList, query).slice(0, 5);
-      const exactBlock = matches.length === 1 && Calc.formatCustomerBlock(matches[0]) === String(el('customerDetails').value || '').trim();
-      if (matches.length === 0 || exactBlock) {
-        box.classList.add('hidden');
-        box.innerHTML = '';
-        return;
-      }
+      box.classList.add('hidden');
       box.innerHTML = '';
-      matches.forEach((cust) => {
+      activeSuggestMatches = [];
+      activeSuggestIndex = -1;
+    }
+
+    function applySuggestedCustomer(cust) {
+      if (!cust) return;
+      state.customerDetails = Calc.formatCustomerBlock(cust);
+      if (cust.phone) state.customerPhone = cust.phone;
+      el('customerDetails').value = state.customerDetails;
+      el('customerPhone').value = state.customerPhone;
+      syncPrintMirrors();
+      markDraftEdited();
+      hideCustomerSuggestions();
+      showToast(`Filled customer: ${cust.name}`);
+    }
+
+    function updateSuggestHighlight() {
+      const box = el('customerSuggestBox');
+      if (!box) return;
+      const buttons = box.querySelectorAll('.suggest-item');
+      buttons.forEach((btn, idx) => {
+        btn.classList.toggle('active', idx === activeSuggestIndex);
+      });
+    }
+
+    function renderCustomerSuggestions() {
+      const box = el('customerSuggestBox');
+      const inputEl = el('customerDetails');
+      if (!box || !inputEl) return;
+      const rawVal = String(inputEl.value || '');
+      const firstNewline = rawVal.indexOf('\n');
+      const caret = typeof inputEl.selectionStart === 'number' ? inputEl.selectionStart : rawVal.length;
+      if (firstNewline >= 0 && caret > firstNewline) {
+        hideCustomerSuggestions();
+        return;
+      }
+      const query = rawVal.split(/\r?\n/)[0].trim();
+      if (!query || customersList.length === 0) {
+        hideCustomerSuggestions();
+        return;
+      }
+      const matches = Calc.matchCustomerSuggestions(customersList, query, 6);
+      const exactBlock = matches.length === 1 && Calc.formatCustomerBlock(matches[0]) === rawVal.trim();
+      if (matches.length === 0 || exactBlock) {
+        hideCustomerSuggestions();
+        return;
+      }
+      activeSuggestMatches = matches;
+      activeSuggestIndex = 0;
+      box.innerHTML = '';
+      matches.forEach((cust, idx) => {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'suggest-item';
+        btn.className = idx === 0 ? 'suggest-item active' : 'suggest-item';
         const title = document.createElement('strong');
         title.textContent = cust.name;
         const sub = document.createElement('span');
         sub.textContent = [cust.address.replace(/\r?\n/g, ', '), cust.phone].filter(Boolean).join(' · ');
         btn.appendChild(title);
         if (sub.textContent) btn.appendChild(sub);
+        btn.addEventListener('mouseenter', () => {
+          activeSuggestIndex = idx;
+          updateSuggestHighlight();
+        });
         btn.addEventListener('mousedown', (e) => {
           e.preventDefault();
-          state.customerDetails = Calc.formatCustomerBlock(cust);
-          if (cust.phone) state.customerPhone = cust.phone;
-          el('customerDetails').value = state.customerDetails;
-          el('customerPhone').value = state.customerPhone;
-          syncPrintMirrors();
-          markDraftEdited();
-          box.classList.add('hidden');
-          showToast(`Selected ${cust.name}`);
+          applySuggestedCustomer(cust);
+        });
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          applySuggestedCustomer(cust);
         });
         box.appendChild(btn);
       });
@@ -1119,9 +1200,32 @@
       markDraftEdited();
       renderCustomerSuggestions();
     });
+    el('customerDetails').addEventListener('keydown', (e) => {
+      const box = el('customerSuggestBox');
+      const isOpen = box && !box.classList.contains('hidden') && activeSuggestMatches.length > 0;
+      if (!isOpen) return;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        activeSuggestIndex = (activeSuggestIndex + 1) % activeSuggestMatches.length;
+        updateSuggestHighlight();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        activeSuggestIndex = (activeSuggestIndex - 1 + activeSuggestMatches.length) % activeSuggestMatches.length;
+        updateSuggestHighlight();
+      } else if (e.key === 'Enter' && !e.shiftKey) {
+        const chosen = activeSuggestMatches[activeSuggestIndex >= 0 ? activeSuggestIndex : 0];
+        if (chosen) {
+          e.preventDefault();
+          applySuggestedCustomer(chosen);
+        }
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        hideCustomerSuggestions();
+      }
+    });
     el('customerDetails').addEventListener('focus', renderCustomerSuggestions);
     el('customerDetails').addEventListener('blur', () => {
-      setTimeout(() => el('customerSuggestBox')?.classList.add('hidden'), 150);
+      setTimeout(hideCustomerSuggestions, 180);
     });
     el('customerPhone').addEventListener('input', (e) => {
       state.customerPhone = e.target.value;
