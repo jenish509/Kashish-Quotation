@@ -129,13 +129,15 @@ function createJsonStore(dataFile = DEFAULT_DATA_FILE) {
       return enqueue(async () => {
         const data = await readDataUnsafe();
         const target = String(quoteNo || '').trim();
-        data.quotations = data.quotations.filter((q) => String(q.quoteNo) !== target);
-        data.lastQuoteNo = data.quotations.reduce((mx, q) => {
-          const n = Number.parseInt(String((q && q.quoteNo) || 0), 10);
-          return Number.isFinite(n) && n > mx ? n : mx;
-        }, 0);
+        const shifted = Calc.deleteAndShiftQuotations(data.quotations, target);
+        data.quotations = shifted.quotations;
+        data.lastQuoteNo = shifted.lastQuoteNo;
         await writeDataUnsafe(data);
-        return { quotations: data.quotations, lastQuoteNo: data.lastQuoteNo };
+        return {
+          quotations: data.quotations,
+          lastQuoteNo: data.lastQuoteNo,
+          deletedQuoteNo: target,
+        };
       });
     },
     async upsertCustomer(input) {
@@ -437,26 +439,51 @@ function createPostgresStore(databaseUrl) {
       return { quotation: saved, quotations, lastQuoteNo };
     },
     async deleteQuotation(quoteNo) {
+      const target = String(quoteNo || '').trim();
+      const deletedNum = Number.parseInt(target, 10);
       const client = await pool.connect();
+      let lastQuoteNo = 0;
       try {
         await client.query('BEGIN');
-        await client.query('SELECT last_no FROM qtn_meta WHERE id = 1 FOR UPDATE');
-        await client.query('DELETE FROM qtn_quotations WHERE quote_no = $1', [String(quoteNo || '').trim()]);
-        const res = await client.query('SELECT quote_no FROM qtn_quotations');
-        const lastQuoteNo = res.rows.reduce((mx, row) => {
+        await client.query(`SELECT value FROM qtn_meta WHERE key = 'last_quote_no' FOR UPDATE`);
+        await client.query('DELETE FROM qtn_quotations WHERE quote_no = $1', [target]);
+
+        if (Number.isFinite(deletedNum) && deletedNum > 0) {
+          const shiftRes = await client.query('SELECT quote_no FROM qtn_quotations');
+          const toShift = shiftRes.rows
+            .map((r) => ({ raw: String(r.quote_no), num: Number.parseInt(String(r.quote_no), 10) }))
+            .filter((r) => Number.isFinite(r.num) && r.num > deletedNum)
+            .sort((a, b) => a.num - b.num);
+          for (const row of toShift) {
+            await client.query('UPDATE qtn_quotations SET quote_no = $1 WHERE quote_no = $2', [
+              String(row.num - 1),
+              row.raw,
+            ]);
+          }
+        }
+
+        const remRes = await client.query('SELECT quote_no FROM qtn_quotations');
+        lastQuoteNo = remRes.rows.reduce((mx, row) => {
           const n = Number.parseInt(String((row && row.quote_no) || 0), 10);
           return Number.isFinite(n) && n > mx ? n : mx;
         }, 0);
-        await client.query('UPDATE qtn_meta SET last_no = $1 WHERE id = 1', [lastQuoteNo]);
+        await client.query(
+          `
+          INSERT INTO qtn_meta (key, value)
+          VALUES ('last_quote_no', $1)
+          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+        `,
+          [String(lastQuoteNo)]
+        );
         await client.query('COMMIT');
-        const quotations = await listQuotations();
-        return { quotations, lastQuoteNo };
       } catch (err) {
         await client.query('ROLLBACK');
         throw err;
       } finally {
         client.release();
       }
+      const quotations = await listQuotations();
+      return { quotations, lastQuoteNo, deletedQuoteNo: target };
     },
     async upsertCustomer(input) {
       const existing = await listCustomers();

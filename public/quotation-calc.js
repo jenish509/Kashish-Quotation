@@ -260,6 +260,32 @@
     return Array.isArray(items) && items.some((i) => String((i && i.name) || '').trim().length > 0);
   }
 
+  function deleteAndShiftQuotations(history = [], deletedQuoteNo = '') {
+    const target = String(deletedQuoteNo || '').trim();
+    const deletedNum = Number.parseInt(target, 10);
+    const list = (Array.isArray(history) ? history : [])
+      .filter((q) => q && String(q.quoteNo || '').trim() !== target)
+      .map((q) => {
+        const copy = { ...q };
+        const qNum = Number.parseInt(String(copy.quoteNo || '').trim(), 10);
+        if (Number.isFinite(deletedNum) && deletedNum > 0 && Number.isFinite(qNum) && qNum > deletedNum) {
+          copy.quoteNo = String(qNum - 1);
+        }
+        return copy;
+      });
+    list.sort((a, b) => {
+      const na = Number.parseInt(String((a && a.quoteNo) || '0'), 10);
+      const nb = Number.parseInt(String((b && b.quoteNo) || '0'), 10);
+      if (Number.isFinite(na) && Number.isFinite(nb) && na !== nb) return nb - na;
+      return String((b && b.updatedAt) || '').localeCompare(String((a && a.updatedAt) || ''));
+    });
+    const lastQuoteNo = list.reduce((mx, q) => {
+      const n = Number.parseInt(String((q && q.quoteNo) || 0), 10);
+      return Number.isFinite(n) && n > mx ? n : mx;
+    }, 0);
+    return { quotations: list, lastQuoteNo };
+  }
+
   return {
     parseNonNegative,
     computeItemTotalPaise,
@@ -277,5 +303,6 @@
     upsertCustomer,
     filterCustomers,
     hasWrittenItem,
+    deleteAndShiftQuotations,
   };
 });

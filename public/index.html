@@ -358,6 +358,21 @@
     </div>
   </div>
 
+  <!-- In-App Confirmation Modal (replaces window.confirm for reliable WebView/IDE behavior) -->
+  <div id="confirmModal" class="preview-modal confirm-backdrop hidden no-print" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
+    <div class="confirm-card">
+      <div class="preview-toolbar">
+        <h2 id="confirmModalTitle">Confirm Action</h2>
+        <button type="button" id="btnCloseConfirm" class="btn btn-close-modal" aria-label="Close">✕</button>
+      </div>
+      <p id="confirmModalMsg" class="confirm-msg"></p>
+      <div class="confirm-actions">
+        <button type="button" id="btnConfirmCancel" class="btn btn-ghost btn-sm">Cancel</button>
+        <button type="button" id="btnConfirmOk" class="btn btn-add btn-sm">Confirm</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
   <script src="./quotation-calc.js"></script>

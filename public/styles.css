@@ -478,6 +478,44 @@ textarea:focus {
   margin: auto;
 }
 
+.confirm-backdrop {
+  z-index: 120;
+  align-items: center;
+}
+
+.confirm-card {
+  background: #ffffff;
+  border-radius: 16px;
+  width: 100%;
+  max-width: 420px;
+  padding: 18px;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.32);
+  margin: auto;
+}
+
+.confirm-msg {
+  margin: 12px 0 18px;
+  color: var(--text);
+  font-size: 0.95rem;
+  line-height: 1.45;
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.btn-danger-solid {
+  background: #dc2626;
+  color: #ffffff;
+  border: 1px solid #b91c1c;
+}
+
+.btn-danger-solid:hover {
+  background: #b91c1c;
+}
+
 .preview-toolbar {
   display: flex;
   justify-content: space-between;

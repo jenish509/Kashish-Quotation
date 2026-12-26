@@ -22,6 +22,7 @@ const {
   upsertCustomer,
   filterCustomers,
   hasWrittenItem,
+  deleteAndShiftQuotations,
 } = require('../public/quotation-calc');
 
 test('computes per-item totals and grand total accurately in paise', () => {
@@ -346,15 +347,29 @@ test('hasWrittenItem requires at least one item name before auto-save can trigge
   );
 });
 
-test('deleting the latest saved quotation rolls back the next quotation number', async () => {
+test('deleting a quotation shifts subsequent quotation numbers down and keeps queue contiguous', async () => {
+  // Pure helper check: 1..10, delete 5 -> 6..10 become 5..9, lastQuoteNo=9
+  const initial = Array.from({ length: 10 }, (_, idx) => ({
+    quoteNo: String(idx + 1),
+    customerDetails: `Cust ${idx + 1}`,
+  }));
+  const shifted = deleteAndShiftQuotations(initial, '5');
+  assert.equal(shifted.lastQuoteNo, 9);
+  assert.deepEqual(
+    shifted.quotations.map((q) => q.quoteNo).sort((a, b) => Number(a) - Number(b)),
+    ['1', '2', '3', '4', '5', '6', '7', '8', '9']
+  );
+  assert.equal(shifted.quotations.find((q) => q.quoteNo === '5').customerDetails, 'Cust 6');
+  assert.equal(shifted.quotations.find((q) => q.quoteNo === '9').customerDetails, 'Cust 10');
+
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kashish-qtn-delete-'));
   const server = createQuotationServer({ dataFile: path.join(tempDir, 'db.json') });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   try {
     const base = `http://127.0.0.1:${server.address().port}`;
 
-    // Create quotations #1 through #6
-    for (let i = 1; i <= 6; i += 1) {
+    // Create quotations #1 through #10
+    for (let i = 1; i <= 10; i += 1) {
       const res = await fetch(`${base}/api/quotations/create`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -367,42 +382,31 @@ test('deleting the latest saved quotation rolls back the next quotation number',
       assert.equal(res.quotation.quoteNo, String(i));
     }
 
-    // Delete #6 (e.g. written manually during power cut): counter rolls back to 5
-    const del6 = await fetch(`${base}/api/quotations/6`, { method: 'DELETE' }).then((r) => r.json());
-    assert.equal(del6.lastQuoteNo, 5);
-    assert.equal(del6.quotations.length, 5);
+    // Delete #5: #6..#10 shift down to #5..#9 and counter becomes 9 (next is #10)
+    const del5 = await fetch(`${base}/api/quotations/5`, { method: 'DELETE' }).then((r) => r.json());
+    assert.equal(del5.lastQuoteNo, 9);
+    assert.equal(del5.quotations.length, 9);
+    assert.deepEqual(
+      del5.quotations.map((q) => q.quoteNo).sort((a, b) => Number(a) - Number(b)),
+      ['1', '2', '3', '4', '5', '6', '7', '8', '9']
+    );
+    assert.equal(del5.quotations.find((q) => q.quoteNo === '5').customerDetails, 'Customer 6');
+    assert.equal(del5.quotations.find((q) => q.quoteNo === '9').customerDetails, 'Customer 10');
 
-    // Next created quotation starts from #6 again (not #7)
-    const recreate6 = await fetch(`${base}/api/quotations/create`, {
+    // Deleting the last quotation (#9) rolls counter back to 8 so next created quotation is #9
+    const del9 = await fetch(`${base}/api/quotations/9`, { method: 'DELETE' }).then((r) => r.json());
+    assert.equal(del9.lastQuoteNo, 8);
+    const recreate9 = await fetch(`${base}/api/quotations/create`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         quoteDate: '2026-12-26',
-        customerDetails: 'Next Customer',
+        customerDetails: 'Reuse Deleted 9',
         items: [{ name: 'Gown', qty: '2', price: '250' }],
       }),
     }).then((r) => r.json());
-    assert.equal(recreate6.quotation.quoteNo, '6');
-    assert.equal(recreate6.lastQuoteNo, 6);
-
-    // Deleting an earlier quotation (#4) keeps counter at 6 so #5/#6 are never overwritten
-    const del4 = await fetch(`${base}/api/quotations/4`, { method: 'DELETE' }).then((r) => r.json());
-    assert.equal(del4.lastQuoteNo, 6);
-
-    // Deleting #6 then #5 rolls counter back to 3 so next created quotation is #4
-    await fetch(`${base}/api/quotations/6`, { method: 'DELETE' });
-    const del5 = await fetch(`${base}/api/quotations/5`, { method: 'DELETE' }).then((r) => r.json());
-    assert.equal(del5.lastQuoteNo, 3);
-    const nextRes = await fetch(`${base}/api/quotations/create`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        quoteDate: '2026-12-26',
-        customerDetails: 'After Rollback',
-        items: [{ name: 'Kurti', qty: '1', price: '300' }],
-      }),
-    }).then((r) => r.json());
-    assert.equal(nextRes.quotation.quoteNo, '4');
+    assert.equal(recreate9.quotation.quoteNo, '9');
+    assert.equal(recreate9.lastQuoteNo, 9);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(tempDir, { recursive: true, force: true });
