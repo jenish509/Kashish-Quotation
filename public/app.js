@@ -1394,12 +1394,42 @@
         btnDel.textContent = '🗑 Delete';
         btnDel.addEventListener('click', () => {
           if (!window.confirm(`Delete saved Quotation #${entry.quoteNo}?`)) return;
-          historyList = historyList.filter((h) => String(h.quoteNo) !== String(entry.quoteNo));
+          const deletedNo = String(entry.quoteNo);
+          historyList = historyList.filter((h) => String(h.quoteNo) !== deletedNo);
           saveJsonList(HISTORY_KEY, historyList);
+          const maxRemaining = historyList.reduce((mx, h) => {
+            const n = Number.parseInt(String((h && h.quoteNo) || 0), 10);
+            return Number.isFinite(n) && n > mx ? n : mx;
+          }, 0);
+          lastKnownQuoteNo = maxRemaining;
+          setSavedCounter(maxRemaining);
+          if (String(state.quoteNo) === deletedNo) {
+            editingHistoryMode = false;
+            stashedDraft = null;
+            applyStateToForm(createBlankDraftState());
+            try {
+              localStorage.removeItem(STORAGE_KEY);
+            } catch {
+              // ignore
+            }
+          }
           refreshVisibleQuotationLists();
           refreshCountsFromCurrentState();
-          apiJson(`/api/quotations/${encodeURIComponent(entry.quoteNo)}`, { method: 'DELETE' }).catch(() => {});
-          showToast(`Deleted Quotation #${entry.quoteNo}`);
+          apiJson(`/api/quotations/${encodeURIComponent(entry.quoteNo)}`, { method: 'DELETE' })
+            .then((res) => {
+              if (Array.isArray(res.quotations)) {
+                historyList = res.quotations;
+                saveJsonList(HISTORY_KEY, historyList);
+              }
+              if (res.lastQuoteNo !== undefined) {
+                lastKnownQuoteNo = Number(res.lastQuoteNo || 0);
+                setSavedCounter(lastKnownQuoteNo);
+              }
+              refreshVisibleQuotationLists();
+              refreshCountsFromCurrentState();
+            })
+            .catch(() => {});
+          showToast(`Deleted Quotation #${entry.quoteNo} — Next: #${maxRemaining + 1}`);
         });
 
         actions.appendChild(btnView);
@@ -1976,7 +2006,7 @@
           historyList = data.quotations;
           saveJsonList(HISTORY_KEY, historyList);
           if (data.lastQuoteNo !== undefined) {
-            lastKnownQuoteNo = Math.max(lastKnownQuoteNo, Number(data.lastQuoteNo || 0));
+            lastKnownQuoteNo = Number(data.lastQuoteNo || 0);
             setSavedCounter(lastKnownQuoteNo);
           }
           refreshVisibleQuotationLists();
@@ -1990,7 +2020,7 @@
       try {
         const data = JSON.parse(e.data || '{}');
         if (data.lastQuoteNo !== undefined) {
-          lastKnownQuoteNo = Math.max(lastKnownQuoteNo, Number(data.lastQuoteNo || 0));
+          lastKnownQuoteNo = Number(data.lastQuoteNo || 0);
           setSavedCounter(lastKnownQuoteNo);
           refreshCountsFromCurrentState();
         }

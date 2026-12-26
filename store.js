@@ -130,8 +130,12 @@ function createJsonStore(dataFile = DEFAULT_DATA_FILE) {
         const data = await readDataUnsafe();
         const target = String(quoteNo || '').trim();
         data.quotations = data.quotations.filter((q) => String(q.quoteNo) !== target);
+        data.lastQuoteNo = data.quotations.reduce((mx, q) => {
+          const n = Number.parseInt(String((q && q.quoteNo) || 0), 10);
+          return Number.isFinite(n) && n > mx ? n : mx;
+        }, 0);
         await writeDataUnsafe(data);
-        return { quotations: data.quotations };
+        return { quotations: data.quotations, lastQuoteNo: data.lastQuoteNo };
       });
     },
     async upsertCustomer(input) {
@@ -433,8 +437,26 @@ function createPostgresStore(databaseUrl) {
       return { quotation: saved, quotations, lastQuoteNo };
     },
     async deleteQuotation(quoteNo) {
-      await pool.query('DELETE FROM qtn_quotations WHERE quote_no = $1', [String(quoteNo || '').trim()]);
-      return { quotations: await listQuotations() };
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query('SELECT last_no FROM qtn_meta WHERE id = 1 FOR UPDATE');
+        await client.query('DELETE FROM qtn_quotations WHERE quote_no = $1', [String(quoteNo || '').trim()]);
+        const res = await client.query('SELECT quote_no FROM qtn_quotations');
+        const lastQuoteNo = res.rows.reduce((mx, row) => {
+          const n = Number.parseInt(String((row && row.quote_no) || 0), 10);
+          return Number.isFinite(n) && n > mx ? n : mx;
+        }, 0);
+        await client.query('UPDATE qtn_meta SET last_no = $1 WHERE id = 1', [lastQuoteNo]);
+        await client.query('COMMIT');
+        const quotations = await listQuotations();
+        return { quotations, lastQuoteNo };
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
     },
     async upsertCustomer(input) {
       const existing = await listCustomers();

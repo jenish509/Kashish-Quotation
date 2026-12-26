@@ -257,7 +257,10 @@ function createQuotationServer(options = {}) {
         if (req.method === 'DELETE' && pathname.startsWith('/api/quotations/')) {
           const quoteNo = decodeURIComponent(pathname.slice('/api/quotations/'.length));
           const result = await store.deleteQuotation(quoteNo);
-          broadcast('quotations_updated', { quotations: result.quotations });
+          broadcast('quotations_updated', {
+            quotations: result.quotations,
+            lastQuoteNo: result.lastQuoteNo,
+          });
           sendJson(res, 200, result);
           return;
         }
