@@ -224,13 +224,28 @@ function createQuotationServer(options = {}) {
           return;
         }
 
+        if (req.method === 'POST' && pathname === '/api/quotations/create') {
+          const body = await readJsonBody(req);
+          const result = await store.createCommittedQuotation(body || {});
+          broadcast('quotations_updated', {
+            quotations: result.quotations,
+            lastQuoteNo: result.lastQuoteNo,
+          });
+          broadcast('counter_updated', {
+            quoteNo: result.quotation && result.quotation.quoteNo,
+            lastQuoteNo: result.lastQuoteNo,
+          });
+          sendJson(res, 200, result);
+          return;
+        }
+
         if (req.method === 'POST' && pathname === '/api/quotations') {
           const body = await readJsonBody(req);
-          if (!body || !String(body.quoteNo || '').trim()) {
-            sendJson(res, 400, { error: 'quoteNo is required' });
-            return;
-          }
-          const result = await store.upsertQuotation(body);
+          const rawNo = String((body && body.quoteNo) || '').trim();
+          const result =
+            !rawNo || rawNo.toLowerCase() === 'draft'
+              ? await store.createCommittedQuotation(body || {})
+              : await store.upsertQuotation(body);
           broadcast('quotations_updated', {
             quotations: result.quotations,
             lastQuoteNo: result.lastQuoteNo,

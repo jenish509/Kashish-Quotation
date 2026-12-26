@@ -16,7 +16,8 @@
   let editingHistoryMode = false;
   let stashedDraft = null;
   let activePreviewQuote = null;
-  let needsServerAllocation = false;
+  let currentView = 'dashboard';
+  let lastKnownQuoteNo = 0;
   let syncOnline = false;
   let serverMode = 'local-json';
   let eventSource = null;
@@ -32,9 +33,9 @@
   function getSavedCounter() {
     try {
       const n = Number.parseInt(localStorage.getItem(COUNTER_KEY) || '', 10);
-      return Number.isFinite(n) && n > 0 ? n : 1;
+      return Number.isFinite(n) && n >= 0 ? n : 0;
     } catch {
-      return 1;
+      return 0;
     }
   }
 
@@ -68,35 +69,31 @@
     }
   }
 
-  function loadDraft() {
-    let hasRawDraft = false;
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && Array.isArray(parsed.items) && parsed.items.length > 0) {
-          hasRawDraft = true;
-          const currentNo = String(parsed.quoteNo || getSavedCounter());
-          setSavedCounter(currentNo);
-          parsed.quoteNo = currentNo;
-          return parsed;
-        }
-      }
-    } catch {
-      // ignore storage errors
-    }
-    if (!hasRawDraft) {
-      needsServerAllocation = true;
-    }
-    const fallbackNo = String(getSavedCounter());
+  function createBlankDraftState() {
     return {
-      quoteNo: fallbackNo,
+      quoteNo: 'Draft',
       quoteDate: todayDateString(),
       customerDetails: '',
       customerPhone: '',
       note: '',
       items: [createEmptyItem(), createEmptyItem(), createEmptyItem()],
     };
+  }
+
+  function loadDraft() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && Array.isArray(parsed.items) && parsed.items.length > 0 && hasQuoteContent(parsed)) {
+          parsed.quoteNo = String(parsed.quoteNo || 'Draft');
+          return parsed;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return createBlankDraftState();
   }
 
   const state = loadDraft();
@@ -163,6 +160,7 @@
     }
 
     const syncBadge = el('syncStatusBadge');
+    const dashSyncBadge = el('dashSyncBadge');
     const syncDot = el('syncDot');
     const modalStatus = el('deviceModalStatus');
     const modalMode = el('deviceStorageMode');
@@ -173,20 +171,54 @@
     if (syncDot) {
       syncDot.classList.toggle('offline', !syncOnline);
     }
+    const badgeText = syncOnline
+      ? pendingCount > 0
+        ? `🟢 Syncing (${pendingCount})...`
+        : '🟢 Multi-Device Synced'
+      : pendingCount > 0
+        ? `🟡 Offline (${pendingCount} queued)`
+        : '🟡 Offline (Local)';
+    const badgeClass = syncOnline ? 'sync-badge sync-online' : 'sync-badge sync-offline';
     if (syncBadge) {
-      if (syncOnline) {
-        syncBadge.textContent = pendingCount > 0 ? `🟢 Syncing (${pendingCount})...` : '🟢 Multi-Device Synced';
-        syncBadge.className = 'sync-badge sync-online';
-      } else {
-        syncBadge.textContent = pendingCount > 0 ? `🟡 Offline (${pendingCount} queued)` : '🟡 Offline (Local)';
-        syncBadge.className = 'sync-badge sync-offline';
-      }
+      syncBadge.textContent = badgeText;
+      syncBadge.className = badgeClass;
+    }
+    if (dashSyncBadge) {
+      dashSyncBadge.textContent = badgeText;
+      dashSyncBadge.className = badgeClass;
     }
     if (modalStatus) {
       modalStatus.textContent = syncOnline ? '🟢 Connected & Synced' : '🟡 Offline (Saves locally and syncs later)';
     }
     if (modalMode) {
       modalMode.textContent = serverMode === 'postgres' ? 'Neon Cloud Postgres (Anywhere)' : 'Shared Shop Wi-Fi Server';
+    }
+
+    const effectiveLast = Math.max(
+      lastKnownQuoteNo,
+      getSavedCounter(),
+      historyList.reduce((mx, h) => {
+        const n = Number.parseInt(String((h && h.quoteNo) || 0), 10);
+        return Number.isFinite(n) && n > mx ? n : mx;
+      }, 0)
+    );
+    const dashNext = el('dashNextQuoteNo');
+    if (dashNext) dashNext.textContent = `#${effectiveLast + 1}`;
+    const dashQuotes = el('dashTotalQuotes');
+    if (dashQuotes) dashQuotes.textContent = String(historyList.length);
+    const dashCusts = el('dashTotalCustomers');
+    if (dashCusts) dashCusts.textContent = String(customersList.length);
+
+    const draftBanner = el('dashDraftBanner');
+    const draftMeta = el('dashDraftMeta');
+    if (draftBanner && draftMeta) {
+      const showDraft = !editingHistoryMode && state.quoteNo === 'Draft' && hasQuoteContent(state);
+      draftBanner.classList.toggle('hidden', !showDraft);
+      if (showDraft) {
+        const dt = Calc.computeQuotationTotals(state.items);
+        const custLabel = Calc.parseCustomerBlock(state.customerDetails).name || 'No customer name';
+        draftMeta.textContent = `${custLabel} · ${dt.totalItems} items · ${Calc.formatInr(dt.grandTotalPaise)}`;
+      }
     }
   }
 
@@ -708,22 +740,6 @@
     }
   }
 
-  async function allocateNextQuoteNoFromServer() {
-    try {
-      const data = await apiJson('/api/counter/next', { method: 'POST', body: '{}' });
-      syncOnline = true;
-      const num = String(data.quoteNo);
-      setSavedCounter(num);
-      refreshCountsFromCurrentState();
-      return { quoteNo: num, offline: false };
-    } catch {
-      syncOnline = false;
-      const nextNo = Calc.getNextQuoteNumber(getSavedCounter());
-      setSavedCounter(nextNo);
-      refreshCountsFromCurrentState();
-      return { quoteNo: nextNo, offline: true };
-    }
-  }
 
   async function syncQuotationToServer(entry) {
     try {
@@ -781,12 +797,14 @@
       const remaining = [];
       for (const q of pendingQuotes) {
         try {
-          if (q.needsServerQuoteNo) {
-            const alloc = await apiJson('/api/counter/next', { method: 'POST', body: '{}' });
-            q.quoteNo = String(alloc.quoteNo);
-            delete q.needsServerQuoteNo;
+          if (q.needsServerQuoteNo || String(q.quoteNo || '').toLowerCase() === 'draft') {
+            const payload = { ...q };
+            delete payload.needsServerQuoteNo;
+            delete payload.quoteNo;
+            await apiJson('/api/quotations/create', { method: 'POST', body: JSON.stringify(payload) });
+          } else {
+            await apiJson('/api/quotations', { method: 'POST', body: JSON.stringify(q) });
           }
-          await apiJson('/api/quotations', { method: 'POST', body: JSON.stringify(q) });
         } catch {
           remaining.push(q);
         }
@@ -808,13 +826,15 @@
     }
   }
 
-  function saveCurrentToHistory({ showFeedback = false } = {}) {
+  async function saveCurrentToHistory({ showFeedback = false } = {}) {
     if (!hasQuoteContent(state)) {
       if (showFeedback) showToast('Add customer details or at least 1 item before saving');
       return false;
     }
+
+    const isNewDraft = !state.quoteNo || String(state.quoteNo).toLowerCase() === 'draft';
     const snapshot = {
-      quoteNo: state.quoteNo,
+      quoteNo: isNewDraft ? 'Draft' : String(state.quoteNo),
       quoteDate: state.quoteDate,
       customerDetails: state.customerDetails,
       customerPhone: state.customerPhone,
@@ -822,20 +842,50 @@
       items: state.items,
       deviceLabel: getDeviceLabel(),
     };
-    historyList = Calc.upsertQuotationHistory(historyList, snapshot);
-    saveJsonList(HISTORY_KEY, historyList);
-    refreshCountsFromCurrentState();
-    if (state.pendingServerAllocation) {
-      snapshot.needsServerQuoteNo = true;
-    }
-    syncQuotationToServer(snapshot).then((ok) => {
-      if (ok && state.pendingServerAllocation) {
-        delete state.pendingServerAllocation;
+
+    try {
+      const endpoint = isNewDraft ? '/api/quotations/create' : '/api/quotations';
+      const data = await apiJson(endpoint, {
+        method: 'POST',
+        body: JSON.stringify(snapshot),
+      });
+      syncOnline = true;
+      if (data.quotation && data.quotation.quoteNo) {
+        state.quoteNo = String(data.quotation.quoteNo);
+        el('quoteNoDisplay').textContent = state.quoteNo;
+        renderPrintPages();
         saveDraft();
       }
-    });
-    if (showFeedback) showToast(`Saved Quotation #${state.quoteNo} to History`);
-    return true;
+      if (Array.isArray(data.quotations)) {
+        historyList = data.quotations;
+        saveJsonList(HISTORY_KEY, historyList);
+      }
+      if (data.lastQuoteNo) {
+        lastKnownQuoteNo = Math.max(lastKnownQuoteNo, Number(data.lastQuoteNo));
+        setSavedCounter(lastKnownQuoteNo);
+      }
+      refreshCountsFromCurrentState();
+      refreshVisibleQuotationLists();
+      if (showFeedback) showToast(`Saved Quotation #${state.quoteNo}`);
+      return true;
+    } catch {
+      syncOnline = false;
+      if (isNewDraft) {
+        snapshot.needsServerQuoteNo = true;
+      } else {
+        historyList = Calc.upsertQuotationHistory(historyList, snapshot);
+        saveJsonList(HISTORY_KEY, historyList);
+      }
+      const pending = loadJsonList(PENDING_QUOTES_KEY).filter((p) => String(p.quoteNo) !== String(snapshot.quoteNo));
+      pending.push(snapshot);
+      saveJsonList(PENDING_QUOTES_KEY, pending);
+      refreshCountsFromCurrentState();
+      refreshVisibleQuotationLists();
+      if (showFeedback) {
+        showToast(isNewDraft ? 'Offline — queued (Quotation No. will assign on sync)' : `Saved Quotation #${state.quoteNo} offline`);
+      }
+      return true;
+    }
   }
 
   function applyStateToForm(targetState, { focusIndex = null } = {}) {
@@ -1076,10 +1126,46 @@
       el('previewModal').classList.remove('hidden');
     }
 
-    function renderHistoryList() {
-      const container = el('historyList');
+    function showDashboard() {
+      currentView = 'dashboard';
+      el('dashboardView')?.classList.remove('hidden');
+      el('editorView')?.classList.add('hidden');
+      el('editorTopActions')?.classList.add('hidden');
+      el('btnDashboard')?.classList.add('hidden');
+      refreshCountsFromCurrentState();
+      refreshVisibleQuotationLists();
+    }
+
+    function showEditor({ focusIndex = null } = {}) {
+      currentView = 'editor';
+      el('dashboardView')?.classList.add('hidden');
+      el('editorView')?.classList.remove('hidden');
+      el('editorTopActions')?.classList.remove('hidden');
+      el('btnDashboard')?.classList.remove('hidden');
+      if (focusIndex !== null) {
+        setTimeout(() => {
+          const inp = el('itemsBody')?.querySelectorAll('tr')[focusIndex]?.querySelector('.col-name input');
+          inp?.focus();
+        }, 30);
+      }
+    }
+
+    function startBlankDraftInEditor() {
+      if (currentView === 'editor' && !editingHistoryMode && state.quoteNo === 'Draft' && hasQuoteContent(state)) {
+        if (!window.confirm('Clear current unsaved draft and start a fresh quotation?')) {
+          return;
+        }
+      }
+      editingHistoryMode = false;
+      stashedDraft = null;
+      applyStateToForm(createBlankDraftState(), { focusIndex: 0 });
+      saveDraft();
+      showEditor({ focusIndex: 0 });
+      showToast('Started new draft (numbered on Save / Print / WhatsApp)');
+    }
+
+    function renderQuotationCardsInto(container, query) {
       if (!container) return;
-      const query = el('historySearchInput')?.value || '';
       const filtered = Calc.filterQuotationHistory(historyList, query);
       container.innerHTML = '';
 
@@ -1087,7 +1173,7 @@
         const empty = document.createElement('div');
         empty.className = 'modal-empty';
         empty.textContent = historyList.length === 0
-          ? 'No saved quotations yet. Click "Save" or "Print" to store your quotations here.'
+          ? 'No saved quotations yet. Click "➕ New Quotation" to create your first quotation.'
           : 'No saved quotations match your search.';
         container.appendChild(empty);
         return;
@@ -1107,7 +1193,7 @@
         const meta = document.createElement('div');
         meta.className = 'saved-card-meta';
         const devicePart = entry.deviceLabel ? ` · 📱 ${entry.deviceLabel}` : '';
-        meta.textContent = `${entry.quoteDate || ''} · ${entry.totalItems || 0} items · Qty ${entry.totalQty || 0}${devicePart}`;
+        meta.textContent = `${Calc.formatDateDDMMYYYY(entry.quoteDate || '')} · ${entry.totalItems || 0} items · Qty ${entry.totalQty || 0}${devicePart}`;
         left.appendChild(title);
         left.appendChild(meta);
 
@@ -1127,7 +1213,7 @@
         btnView.className = 'btn-chip';
         btnView.textContent = '👁 View';
         btnView.addEventListener('click', () => {
-          el('historyModal').classList.add('hidden');
+          el('historyModal')?.classList.add('hidden');
           openPreviewModal(entry);
         });
 
@@ -1139,9 +1225,10 @@
           if (!editingHistoryMode) {
             stashedDraft = JSON.parse(JSON.stringify(state));
           }
-          editingHistoryMode = String(entry.quoteNo) !== String(getSavedCounter());
+          editingHistoryMode = true;
           applyStateToForm(entry);
-          el('historyModal').classList.add('hidden');
+          el('historyModal')?.classList.add('hidden');
+          showEditor();
           showToast(`Loaded Quotation #${entry.quoteNo}`);
         });
 
@@ -1149,14 +1236,12 @@
         btnCopyNew.type = 'button';
         btnCopyNew.className = 'btn-chip btn-chip-accent';
         btnCopyNew.textContent = '📄 Copy as New';
-        btnCopyNew.addEventListener('click', async () => {
-          saveCurrentToHistory();
+        btnCopyNew.addEventListener('click', () => {
           editingHistoryMode = false;
           stashedDraft = null;
-          const alloc = await allocateNextQuoteNoFromServer();
           applyStateToForm(
             {
-              quoteNo: alloc.quoteNo,
+              quoteNo: 'Draft',
               quoteDate: todayDateString(),
               customerDetails: entry.customerDetails || '',
               customerPhone: entry.customerPhone || '',
@@ -1165,10 +1250,10 @@
             },
             { focusIndex: 0 }
           );
-          if (alloc.offline) state.pendingServerAllocation = true;
           saveDraft();
-          el('historyModal').classList.add('hidden');
-          showToast(`Copied into new Quotation #${alloc.quoteNo}`);
+          el('historyModal')?.classList.add('hidden');
+          showEditor({ focusIndex: 0 });
+          showToast('Copied into new Draft (numbered on Save / Print / WhatsApp)');
         });
 
         const btnWa = document.createElement('button');
@@ -1187,7 +1272,7 @@
           if (!window.confirm(`Delete saved Quotation #${entry.quoteNo}?`)) return;
           historyList = historyList.filter((h) => String(h.quoteNo) !== String(entry.quoteNo));
           saveJsonList(HISTORY_KEY, historyList);
-          renderHistoryList();
+          refreshVisibleQuotationLists();
           refreshCountsFromCurrentState();
           apiJson(`/api/quotations/${encodeURIComponent(entry.quoteNo)}`, { method: 'DELETE' }).catch(() => {});
           showToast(`Deleted Quotation #${entry.quoteNo}`);
@@ -1202,6 +1287,12 @@
         container.appendChild(card);
       });
     }
+
+    function renderHistoryList() {
+      renderQuotationCardsInto(el('historyList'), el('historySearchInput')?.value || '');
+      renderQuotationCardsInto(el('dashRecentList'), el('dashHistorySearch')?.value || '');
+    }
+    window._refreshQuotationLists = renderHistoryList;
 
     function resetCustomerForm() {
       el('custFormId').value = '';
@@ -1376,8 +1467,8 @@
       showToast(`Saved "${parsed.name}" to Customer Directory`);
     });
 
-    el('btnSaveQuote').addEventListener('click', () => {
-      saveCurrentToHistory({ showFeedback: true });
+    el('btnSaveQuote').addEventListener('click', async () => {
+      await saveCurrentToHistory({ showFeedback: true });
     });
 
     el('btnReturnLatest').addEventListener('click', () => {
@@ -1385,7 +1476,30 @@
       const restore = stashedDraft || loadDraft();
       stashedDraft = null;
       applyStateToForm(restore);
-      showToast(`Returned to Quotation #${state.quoteNo}`);
+      showToast(state.quoteNo === 'Draft' ? 'Returned to Draft' : `Returned to Quotation #${state.quoteNo}`);
+    });
+
+    el('btnDashboard')?.addEventListener('click', showDashboard);
+    el('btnBackDashboard')?.addEventListener('click', showDashboard);
+    el('btnDashNewQuote')?.addEventListener('click', startBlankDraftInEditor);
+    el('btnDashCustomers')?.addEventListener('click', () => el('btnCustomers').click());
+    el('dashHistorySearch')?.addEventListener('input', renderHistoryList);
+    el('btnResumeDraft')?.addEventListener('click', () => {
+      editingHistoryMode = false;
+      showEditor();
+    });
+    el('btnDiscardDraft')?.addEventListener('click', () => {
+      if (!window.confirm('Discard your unsaved draft?')) return;
+      editingHistoryMode = false;
+      stashedDraft = null;
+      applyStateToForm(createBlankDraftState());
+      try {
+        localStorage.removeItem(STORAGE_KEY);
+      } catch {
+        // ignore
+      }
+      refreshCountsFromCurrentState();
+      showToast('Draft discarded');
     });
 
     el('btnPreview').addEventListener('click', () => openPreviewModal(state));
@@ -1402,22 +1516,25 @@
       }
     }
 
-    el('btnPreviewPrint').addEventListener('click', () => {
+    el('btnPreviewPrint').addEventListener('click', async () => {
       if (activePreviewQuote && activePreviewQuote !== state) {
         if (!editingHistoryMode) {
           stashedDraft = JSON.parse(JSON.stringify(state));
         }
-        editingHistoryMode = String(activePreviewQuote.quoteNo) !== String(getSavedCounter());
+        editingHistoryMode = true;
         applyStateToForm(activePreviewQuote);
+        showEditor();
       } else {
-        saveCurrentToHistory();
+        const ok = await saveCurrentToHistory();
+        if (!ok) return;
       }
       el('previewModal').classList.add('hidden');
       triggerPrint();
     });
 
-    el('btnPrint').addEventListener('click', () => {
-      saveCurrentToHistory();
+    el('btnPrint').addEventListener('click', async () => {
+      const ok = await saveCurrentToHistory();
+      if (!ok) return;
       triggerPrint();
     });
 
@@ -1492,8 +1609,9 @@
       }
     }
 
-    el('btnWhatsApp').addEventListener('click', () => {
-      saveCurrentToHistory();
+    el('btnWhatsApp').addEventListener('click', async () => {
+      const ok = await saveCurrentToHistory();
+      if (!ok) return;
       shareQuotationPdfViaWhatsApp(state);
     });
 
@@ -1566,7 +1684,7 @@
       if (url && window.AndroidApp && typeof window.AndroidApp.setServerUrl === 'function') {
         window.AndroidApp.setServerUrl(url);
         showToast('Connecting to server...');
-        await syncWithServer({ allocateIfNeeded: Boolean(state.pendingServerAllocation || needsServerAllocation) });
+        await syncWithServer();
         connectLiveEvents();
         await loadLanUrls();
       }
@@ -1584,7 +1702,7 @@
       }
     });
     el('btnSyncNow').addEventListener('click', async () => {
-      await syncWithServer({ allocateIfNeeded: false });
+      await syncWithServer();
       await loadLanUrls();
       showToast(syncOnline ? 'Synced with server' : 'Could not reach server');
     });
@@ -1602,32 +1720,14 @@
       }
     });
 
-    el('btnNewQuote').addEventListener('click', async () => {
-      const hasContent = hasQuoteContent(state);
-      if (hasContent && !window.confirm('Save current quotation to History and start a new one?')) {
-        return;
-      }
-      if (hasContent) {
-        saveCurrentToHistory();
-      }
-      editingHistoryMode = false;
-      stashedDraft = null;
-      const alloc = await allocateNextQuoteNoFromServer();
-      applyStateToForm(
-        {
-          quoteNo: alloc.quoteNo,
-          quoteDate: todayDateString(),
-          customerDetails: '',
-          customerPhone: '',
-          note: '',
-          items: [createEmptyItem(), createEmptyItem(), createEmptyItem()],
-        },
-        { focusIndex: 0 }
-      );
-      if (alloc.offline) state.pendingServerAllocation = true;
-      saveDraft();
-      showToast(`Started Quotation #${alloc.quoteNo}`);
-    });
+    el('btnNewQuote').addEventListener('click', startBlankDraftInEditor);
+    showDashboard();
+  }
+
+  function refreshVisibleQuotationLists() {
+    if (typeof window._refreshQuotationLists === 'function') {
+      window._refreshQuotationLists();
+    }
   }
 
   function getLocalResetEpoch() {
@@ -1654,35 +1754,28 @@
       localStorage.removeItem(CUSTOMERS_KEY);
       localStorage.removeItem(PENDING_QUOTES_KEY);
       localStorage.removeItem(PENDING_CUSTOMERS_KEY);
-      localStorage.setItem(COUNTER_KEY, '1');
+      localStorage.setItem(COUNTER_KEY, '0');
     } catch {
       // ignore
     }
     historyList = [];
     customersList = [];
+    lastKnownQuoteNo = 0;
     editingHistoryMode = false;
     stashedDraft = null;
-    needsServerAllocation = false;
-    const alloc = await allocateNextQuoteNoFromServer();
-    applyStateToForm(
-      {
-        quoteNo: alloc.quoteNo,
-        quoteDate: todayDateString(),
-        customerDetails: '',
-        customerPhone: '',
-        note: '',
-        items: [createEmptyItem(), createEmptyItem(), createEmptyItem()],
-      },
-      { focusIndex: 0 }
-    );
-    saveDraft();
+    applyStateToForm(createBlankDraftState());
     el('historyModal')?.classList.add('hidden');
     el('customersModal')?.classList.add('hidden');
+    el('dashboardView')?.classList.remove('hidden');
+    el('editorView')?.classList.add('hidden');
+    el('editorTopActions')?.classList.add('hidden');
+    el('btnDashboard')?.classList.add('hidden');
     refreshCountsFromCurrentState();
-    showToast(`App reset — starting at Quotation #${alloc.quoteNo}`);
+    refreshVisibleQuotationLists();
+    showToast('App reset — ready at Quotation #1');
   }
 
-  async function syncWithServer({ allocateIfNeeded = false } = {}) {
+  async function syncWithServer() {
     try {
       const preSnap = await apiJson('/api/sync');
       syncOnline = true;
@@ -1696,7 +1789,7 @@
       await flushPendingSyncQueue();
       const bootstrapPayload = {
         resetEpoch: getLocalResetEpoch(),
-        minCounter: needsServerAllocation ? 0 : Number.parseInt(String(state.quoteNo || 0), 10) || 0,
+        minCounter: 0,
         quotations: historyList,
         customers: customersList,
       };
@@ -1718,25 +1811,14 @@
         customersList = snap.customers;
         saveJsonList(CUSTOMERS_KEY, customersList);
       }
-      if (snap.lastQuoteNo) {
-        setSavedCounter(Math.max(getSavedCounter(), Number(snap.lastQuoteNo)));
+      if (snap.lastQuoteNo !== undefined) {
+        lastKnownQuoteNo = Number(snap.lastQuoteNo || 0);
+        setSavedCounter(lastKnownQuoteNo);
       }
 
-      if (allocateIfNeeded && needsServerAllocation) {
-        needsServerAllocation = false;
-        const alloc = await allocateNextQuoteNoFromServer();
-        state.quoteNo = alloc.quoteNo;
-        el('quoteNoDisplay').textContent = state.quoteNo;
-        saveDraft();
-      }
-
-      if (!el('historyModal')?.classList.contains('hidden')) {
-        const listFn = el('historySearchInput');
-        if (listFn) listFn.dispatchEvent(new Event('input'));
-      }
+      refreshVisibleQuotationLists();
       if (!el('customersModal')?.classList.contains('hidden')) {
-        const listFn = el('customerSearchInput');
-        if (listFn) listFn.dispatchEvent(new Event('input'));
+        el('customerSearchInput')?.dispatchEvent(new Event('input'));
       }
       refreshCountsFromCurrentState();
     } catch {
@@ -1769,9 +1851,23 @@
         if (Array.isArray(data.quotations)) {
           historyList = data.quotations;
           saveJsonList(HISTORY_KEY, historyList);
-          if (!el('historyModal')?.classList.contains('hidden')) {
-            el('historySearchInput')?.dispatchEvent(new Event('input'));
+          if (data.lastQuoteNo !== undefined) {
+            lastKnownQuoteNo = Math.max(lastKnownQuoteNo, Number(data.lastQuoteNo || 0));
+            setSavedCounter(lastKnownQuoteNo);
           }
+          refreshVisibleQuotationLists();
+          refreshCountsFromCurrentState();
+        }
+      } catch {
+        // ignore
+      }
+    });
+    eventSource.addEventListener('counter_updated', (e) => {
+      try {
+        const data = JSON.parse(e.data || '{}');
+        if (data.lastQuoteNo !== undefined) {
+          lastKnownQuoteNo = Math.max(lastKnownQuoteNo, Number(data.lastQuoteNo || 0));
+          setSavedCounter(lastKnownQuoteNo);
           refreshCountsFromCurrentState();
         }
       } catch {
@@ -1807,14 +1903,14 @@
 
   bindHeaderFields();
   renderItems();
-  syncWithServer({ allocateIfNeeded: needsServerAllocation });
+  syncWithServer();
   connectLiveEvents();
 
   window.addEventListener('beforeprint', renderPrintPages);
   window.addEventListener('online', () => {
-    syncWithServer({ allocateIfNeeded: Boolean(state.pendingServerAllocation) });
+    syncWithServer();
   });
   window.addEventListener('focus', () => {
-    syncWithServer({ allocateIfNeeded: false });
+    syncWithServer();
   });
 })();

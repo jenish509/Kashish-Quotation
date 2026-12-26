@@ -21,36 +21,99 @@
       </div>
 
       <div class="topbar-actions">
+        <button type="button" id="btnDashboard" class="btn btn-secondary">🏠 Dashboard</button>
         <button type="button" id="btnDevices" class="btn btn-secondary">📱 Sync <span id="syncDot" class="sync-dot"></span></button>
         <button type="button" id="btnHistory" class="btn btn-secondary">📋 History <span id="historyCount" class="pill-count">0</span></button>
         <button type="button" id="btnCustomers" class="btn btn-secondary">👥 Customers <span id="customerCount" class="pill-count">0</span></button>
-        <button type="button" id="btnSaveQuote" class="btn btn-secondary">💾 Save</button>
-        <button type="button" id="btnNewQuote" class="btn btn-secondary">🔄 New</button>
-        <button type="button" id="btnPreview" class="btn btn-secondary">👁 Preview</button>
-        <button type="button" id="btnWhatsApp" class="btn btn-whatsapp">💬 WhatsApp</button>
-        <button type="button" id="btnPrint" class="btn btn-primary">🖨 Print / PDF</button>
+        <button type="button" id="btnNewQuote" class="btn btn-primary">➕ New Quotation</button>
+        <span id="editorTopActions" class="editor-top-actions hidden">
+          <button type="button" id="btnSaveQuote" class="btn btn-secondary">💾 Save</button>
+          <button type="button" id="btnPreview" class="btn btn-secondary">👁 Preview</button>
+          <button type="button" id="btnWhatsApp" class="btn btn-whatsapp">💬 WhatsApp</button>
+          <button type="button" id="btnPrint" class="btn btn-primary">🖨 Print / PDF</button>
+        </span>
       </div>
     </div>
   </header>
 
   <main class="page-wrap">
-    <!-- Live Counter Status Strip (screen only) -->
-    <div class="counter-strip no-print" aria-live="polite">
-      <div class="counter-strip-left">
-        <span id="syncStatusBadge" class="sync-badge sync-online">🟢 Synced</span>
-        <span id="a5FitBadge" class="fit-badge fit-ok">A5 Page 1: 0 / 28 items</span>
-        <span id="editModeBadge" class="edit-mode-badge hidden">
-          <span id="editModeText">Editing Saved Quotation</span>
-          <button type="button" id="btnReturnLatest" class="btn-inline-link">Back to Draft</button>
-        </span>
-      </div>
-      <div class="counter-strip-right">
-        <span class="strip-stat">Qty: <strong id="stripQty">0</strong></span>
-        <span class="strip-stat strip-total">Total: <strong id="stripGrandTotal">₹0.00</strong></span>
-      </div>
-    </div>
+    <!-- Dashboard View (default landing screen; no quotation number wasted on open) -->
+    <section id="dashboardView" class="dashboard-view no-print" aria-label="Quotation Dashboard">
+      <div class="dash-hero-card">
+        <div class="dash-hero-main">
+          <div class="estimate-badge">QUOTATION / ESTIMATE MAKER · NOT AN OFFICIAL BILL</div>
+          <h2 class="dash-title">Kashish Night Wear</h2>
+          <p class="dash-sub">
+            Opening the app never wastes a quotation number. Click <strong>New Quotation</strong> to start drafting—numbers are assigned only when you Save, Print, or Share on WhatsApp.
+          </p>
+          <div class="dash-hero-actions">
+            <button type="button" id="btnDashNewQuote" class="btn btn-add dash-cta">➕ New Quotation</button>
+            <button type="button" id="btnDashCustomers" class="btn btn-chip">👥 Customer Directory</button>
+            <span id="dashSyncBadge" class="sync-badge sync-online">🟢 Multi-Device Synced</span>
+          </div>
+        </div>
 
-    <article class="quote-sheet screen-sheet">
+        <div class="dash-stats-grid">
+          <div class="dash-stat-card">
+            <span class="dash-stat-label">Next Quotation No.</span>
+            <strong id="dashNextQuoteNo" class="dash-stat-val">#1</strong>
+          </div>
+          <div class="dash-stat-card">
+            <span class="dash-stat-label">Saved Quotations</span>
+            <strong id="dashTotalQuotes" class="dash-stat-val">0</strong>
+          </div>
+          <div class="dash-stat-card">
+            <span class="dash-stat-label">Saved Customers</span>
+            <strong id="dashTotalCustomers" class="dash-stat-val">0</strong>
+          </div>
+        </div>
+      </div>
+
+      <div id="dashDraftBanner" class="dash-draft-banner hidden">
+        <div>
+          <strong>Unsaved Draft in Progress</strong>
+          <span id="dashDraftMeta" class="dash-draft-meta">0 items</span>
+        </div>
+        <div class="dash-draft-actions">
+          <button type="button" id="btnResumeDraft" class="btn btn-add btn-sm">✏️ Resume Draft</button>
+          <button type="button" id="btnDiscardDraft" class="btn btn-chip btn-chip-danger">🗑 Discard</button>
+        </div>
+      </div>
+
+      <div class="dash-recent-card">
+        <div class="dash-recent-head">
+          <div>
+            <h3>Recent Quotations</h3>
+            <p class="modal-sub">View, edit, reprint, copy, or share past quotations via WhatsApp PDF</p>
+          </div>
+          <div class="dash-search-wrap">
+            <input id="dashHistorySearch" type="search" placeholder="Search #, customer, phone, or item..." />
+          </div>
+        </div>
+        <div id="dashRecentList" class="modal-list dash-recent-list"></div>
+      </div>
+    </section>
+
+    <!-- Quotation Editor View -->
+    <section id="editorView" class="editor-view hidden">
+      <!-- Live Counter Status Strip (screen only) -->
+      <div class="counter-strip no-print" aria-live="polite">
+        <div class="counter-strip-left">
+          <button type="button" id="btnBackDashboard" class="btn-chip">← Dashboard</button>
+          <span id="syncStatusBadge" class="sync-badge sync-online">🟢 Synced</span>
+          <span id="a5FitBadge" class="fit-badge fit-ok">A5 Page 1: 0 / 28 items</span>
+          <span id="editModeBadge" class="edit-mode-badge hidden">
+            <span id="editModeText">Editing Saved Quotation</span>
+            <button type="button" id="btnReturnLatest" class="btn-inline-link">Back to Draft</button>
+          </span>
+        </div>
+        <div class="counter-strip-right">
+          <span class="strip-stat">Qty: <strong id="stripQty">0</strong></span>
+          <span class="strip-stat strip-total">Total: <strong id="stripGrandTotal">₹0.00</strong></span>
+        </div>
+      </div>
+
+      <article class="quote-sheet screen-sheet">
       <!-- Quotation Header -->
       <div class="quote-header">
         <div>
@@ -159,6 +222,7 @@
         </div>
       </section>
     </article>
+    </section>
 
     <!-- Multi-page Print Output (generated dynamically, hidden on screen) -->
     <div id="printPagesRoot" class="print-only-block print-pages-root"></div>

@@ -248,3 +248,81 @@ test('multi-device API allocates unique sequential quotation numbers and syncs q
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test('POST /api/quotations/create and Draft /api/quotations allocate numbers sequentially only on commit', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kashish-qtn-draft-'));
+  const server = createQuotationServer({ dataFile: path.join(tempDir, 'db.json') });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+
+    const initialSync = await fetch(`${base}/api/sync`).then((r) => r.json());
+    assert.equal(initialSync.lastQuoteNo, 0);
+    assert.equal(initialSync.quotations.length, 0);
+
+    // First commit via /api/quotations/create assigns #1
+    const firstRes = await fetch(`${base}/api/quotations/create`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        quoteDate: '2026-12-26',
+        customerDetails: 'Asha Wear\nSurat',
+        items: [{ name: 'Gown', qty: '5', price: '200' }],
+      }),
+    }).then((r) => r.json());
+    assert.equal(firstRes.quotation.quoteNo, '1');
+    assert.equal(firstRes.lastQuoteNo, 1);
+
+    // Commit via /api/quotations with quoteNo: 'Draft' assigns #2
+    const secondRes = await fetch(`${base}/api/quotations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        quoteNo: 'Draft',
+        quoteDate: '2026-12-26',
+        customerDetails: 'Meera Tex\nAhmedabad',
+        items: [{ name: 'Kurti', qty: '4', price: '300' }],
+      }),
+    }).then((r) => r.json());
+    assert.equal(secondRes.quotation.quoteNo, '2');
+    assert.equal(secondRes.lastQuoteNo, 2);
+
+    // Updating existing #1 must not increment lastQuoteNo
+    const updateFirst = await fetch(`${base}/api/quotations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        quoteNo: '1',
+        quoteDate: '2026-12-26',
+        customerDetails: 'Asha Wear\nSurat',
+        items: [{ name: 'Gown', qty: '6', price: '200' }],
+      }),
+    }).then((r) => r.json());
+    assert.equal(updateFirst.quotation.quoteNo, '1');
+    assert.equal(updateFirst.lastQuoteNo, 2);
+
+    // Concurrent creates get unique #3, #4, #5
+    const concurrent = await Promise.all(
+      [1, 2, 3].map((idx) =>
+        fetch(`${base}/api/quotations/create`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            quoteDate: '2026-12-26',
+            customerDetails: `Buyer ${idx}`,
+            items: [{ name: 'Item', qty: '1', price: '100' }],
+          }),
+        }).then((r) => r.json())
+      )
+    );
+    const assigned = concurrent.map((r) => r.quotation.quoteNo).sort((a, b) => Number(a) - Number(b));
+    assert.deepEqual(assigned, ['3', '4', '5']);
+
+    const finalSync = await fetch(`${base}/api/sync`).then((r) => r.json());
+    assert.equal(finalSync.lastQuoteNo, 5);
+    assert.equal(finalSync.quotations.length, 5);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

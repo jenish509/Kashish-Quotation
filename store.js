@@ -82,6 +82,25 @@ function createJsonStore(dataFile = DEFAULT_DATA_FILE) {
         return { quoteNo: String(next), lastQuoteNo: next };
       });
     },
+    async createCommittedQuotation(input) {
+      return enqueue(async () => {
+        const data = await readDataUnsafe();
+        const next = (data.lastQuoteNo || 0) + 1;
+        const quoteNo = String(next);
+        data.lastQuoteNo = next;
+        data.quotations = Calc.upsertQuotationHistory(data.quotations, { ...input, quoteNo });
+        const saved = data.quotations.find((q) => String(q.quoteNo) === quoteNo);
+        if (saved && input && input.deviceLabel) {
+          saved.deviceLabel = String(input.deviceLabel).trim().slice(0, 40);
+        }
+        await writeDataUnsafe(data);
+        return {
+          quotation: saved,
+          quotations: data.quotations,
+          lastQuoteNo: data.lastQuoteNo,
+        };
+      });
+    },
     async upsertQuotation(input) {
       return enqueue(async () => {
         const data = await readDataUnsafe();
@@ -296,6 +315,71 @@ function createPostgresStore(databaseUrl) {
       `);
       const next = Number(rows[0].next_no);
       return { quoteNo: String(next), lastQuoteNo: next };
+    },
+    async createCommittedQuotation(input) {
+      const client = await pool.connect();
+      let quoteNo;
+      let nextNo;
+      try {
+        await client.query('BEGIN');
+        const { rows } = await client.query(`
+          INSERT INTO qtn_meta (key, value)
+          VALUES ('last_quote_no', '1')
+          ON CONFLICT (key) DO UPDATE
+          SET value = (qtn_meta.value::int + 1)::text
+          RETURNING value::int AS next_no
+        `);
+        nextNo = Number(rows[0].next_no);
+        quoteNo = String(nextNo);
+        const cleanItems = Calc.sanitizeItemsForSave(input && input.items);
+        const totals = Calc.computeQuotationTotals(cleanItems);
+        const deviceLabel = String((input && input.deviceLabel) || '').trim().slice(0, 40);
+        const updatedAt = (input && input.updatedAt) || new Date().toISOString();
+
+        await client.query(
+          `
+          INSERT INTO qtn_quotations (
+            quote_no, quote_date, customer_details, customer_phone, note,
+            items_json, total_items, total_qty, grand_total_paise, device_label, updated_at
+          )
+          VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11)
+          ON CONFLICT (quote_no) DO UPDATE SET
+            quote_date = EXCLUDED.quote_date,
+            customer_details = EXCLUDED.customer_details,
+            customer_phone = EXCLUDED.customer_phone,
+            note = EXCLUDED.note,
+            items_json = EXCLUDED.items_json,
+            total_items = EXCLUDED.total_items,
+            total_qty = EXCLUDED.total_qty,
+            grand_total_paise = EXCLUDED.grand_total_paise,
+            device_label = EXCLUDED.device_label,
+            updated_at = EXCLUDED.updated_at
+        `,
+          [
+            quoteNo,
+            String((input && input.quoteDate) || '').trim(),
+            String((input && input.customerDetails) || '').trim(),
+            String((input && input.customerPhone) || '').trim(),
+            String((input && input.note) || '').trim(),
+            JSON.stringify(cleanItems),
+            totals.totalItems,
+            totals.totalQty,
+            totals.grandTotalPaise,
+            deviceLabel,
+            updatedAt,
+          ]
+        );
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
+
+      const [quotations, lastQuoteNo] = await Promise.all([listQuotations(), readLastQuoteNo()]);
+      const saved = quotations.find((q) => q.quoteNo === quoteNo);
+      return { quotation: saved, quotations, lastQuoteNo };
     },
     async upsertQuotation(input) {
       const quoteNo = String((input && input.quoteNo) || '').trim();
