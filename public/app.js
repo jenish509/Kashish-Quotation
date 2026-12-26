@@ -1340,12 +1340,10 @@
       });
     }
 
-    function applyDeletedNumberShiftToOpenEditor(deletedNo) {
+    function clearOpenEditorIfDeleted(deletedNo) {
       const deletedStr = String(deletedNo || '').trim();
-      const deletedNum = Number.parseInt(deletedStr, 10);
       const currentStr = String(state.quoteNo || '').trim();
-      if (!currentStr || currentStr.toLowerCase() === 'draft') return;
-      if (currentStr === deletedStr) {
+      if (currentStr && currentStr === deletedStr) {
         editingHistoryMode = false;
         stashedDraft = null;
         applyStateToForm(createBlankDraftState());
@@ -1354,18 +1352,9 @@
         } catch {
           // ignore
         }
-        return;
-      }
-      const curNum = Number.parseInt(currentStr, 10);
-      if (Number.isFinite(deletedNum) && deletedNum > 0 && Number.isFinite(curNum) && curNum > deletedNum) {
-        state.quoteNo = String(curNum - 1);
-        el('quoteNoDisplay').textContent = state.quoteNo;
-        saveDraft();
-        renderPrintPages();
-        updateAutoSaveBadge();
       }
     }
-    window._applyDeletedNumberShiftToOpenEditor = applyDeletedNumberShiftToOpenEditor;
+    window._clearOpenEditorIfDeleted = clearOpenEditorIfDeleted;
 
     async function startBlankDraftInEditor() {
       if (currentView === 'editor') {
@@ -1497,7 +1486,7 @@
           const deletedNo = String(entry.quoteNo);
           const confirmed = await askConfirm({
             title: `Delete Quotation #${deletedNo}?`,
-            message: `Delete Quotation #${deletedNo}? Remaining higher quotations will shift down cleanly and the next quotation will continue in sequence.`,
+            message: `Delete saved Quotation #${deletedNo}?`,
             confirmText: '🗑 Delete',
             danger: true,
           });
@@ -1514,12 +1503,15 @@
           const pendingQ = loadJsonList(PENDING_QUOTES_KEY).filter((p) => String(p.quoteNo) !== deletedNo);
           saveJsonList(PENDING_QUOTES_KEY, pendingQ);
 
-          const shifted = Calc.deleteAndShiftQuotations(historyList, deletedNo);
-          historyList = shifted.quotations;
+          historyList = historyList.filter((h) => String(h.quoteNo) !== deletedNo);
           saveJsonList(HISTORY_KEY, historyList);
-          lastKnownQuoteNo = shifted.lastQuoteNo;
-          setSavedCounter(shifted.lastQuoteNo);
-          applyDeletedNumberShiftToOpenEditor(deletedNo);
+          const maxRemaining = historyList.reduce((mx, h) => {
+            const n = Number.parseInt(String((h && h.quoteNo) || 0), 10);
+            return Number.isFinite(n) && n > mx ? n : mx;
+          }, 0);
+          lastKnownQuoteNo = maxRemaining;
+          setSavedCounter(maxRemaining);
+          clearOpenEditorIfDeleted(deletedNo);
           refreshVisibleQuotationLists();
           refreshCountsFromCurrentState();
 
@@ -2166,8 +2158,8 @@
             lastKnownQuoteNo = Number(data.lastQuoteNo || 0);
             setSavedCounter(lastKnownQuoteNo);
           }
-          if (data.deletedQuoteNo && typeof window._applyDeletedNumberShiftToOpenEditor === 'function') {
-            window._applyDeletedNumberShiftToOpenEditor(data.deletedQuoteNo);
+          if (data.deletedQuoteNo && typeof window._clearOpenEditorIfDeleted === 'function') {
+            window._clearOpenEditorIfDeleted(data.deletedQuoteNo);
           }
           refreshVisibleQuotationLists();
           refreshCountsFromCurrentState();
