@@ -256,6 +256,10 @@
     });
   }
 
+  function hasWrittenItem(items = []) {
+    return Array.isArray(items) && items.some((i) => String((i && i.name) || '').trim().length > 0);
+  }
+
   return {
     parseNonNegative,
     computeItemTotalPaise,
@@ -272,5 +276,6 @@
     parseCustomerBlock,
     upsertCustomer,
     filterCustomers,
+    hasWrittenItem,
   };
 });

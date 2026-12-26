@@ -21,6 +21,10 @@
   let syncOnline = false;
   let serverMode = 'local-json';
   let eventSource = null;
+  let autoSaveTimer = null;
+  let autoSaveState = 'idle';
+  let activeSavePromise = null;
+  let saveDirtyAfterInFlight = false;
 
   function todayDateString() {
     const d = new Date();
@@ -187,6 +191,7 @@
       dashSyncBadge.textContent = badgeText;
       dashSyncBadge.className = badgeClass;
     }
+    updateAutoSaveBadge();
     if (modalStatus) {
       modalStatus.textContent = syncOnline ? '🟢 Connected & Synced' : '🟡 Offline (Saves locally and syncs later)';
     }
@@ -555,7 +560,7 @@
       nameInput.setAttribute('aria-label', `Item ${index + 1} name`);
       nameInput.addEventListener('input', (e) => {
         state.items[index].name = e.target.value;
-        saveDraft();
+        markDraftEdited();
         updateSummaryOnly();
       });
       nameInput.addEventListener('keydown', (e) => {
@@ -585,7 +590,7 @@
       qtyInput.addEventListener('focus', () => qtyInput.select());
       qtyInput.addEventListener('input', (e) => {
         state.items[index].qty = e.target.value;
-        saveDraft();
+        markDraftEdited();
         updateSummaryOnly();
       });
       qtyInput.addEventListener('keydown', (e) => {
@@ -614,7 +619,7 @@
       priceInput.setAttribute('aria-label', `Item ${index + 1} price`);
       priceInput.addEventListener('input', (e) => {
         state.items[index].price = e.target.value;
-        saveDraft();
+        markDraftEdited();
         updateSummaryOnly();
       });
       priceInput.addEventListener('keydown', (e) => {
@@ -657,7 +662,7 @@
         } else {
           state.items.splice(index, 1);
         }
-        saveDraft();
+        markDraftEdited();
         renderItems();
       });
       tdAction.appendChild(removeBtn);
@@ -826,12 +831,7 @@
     }
   }
 
-  async function saveCurrentToHistory({ showFeedback = false } = {}) {
-    if (!hasQuoteContent(state)) {
-      if (showFeedback) showToast('Add customer details or at least 1 item before saving');
-      return false;
-    }
-
+  async function performSingleSave({ showFeedback = false, keepalive = false } = {}) {
     const isNewDraft = !state.quoteNo || String(state.quoteNo).toLowerCase() === 'draft';
     const snapshot = {
       quoteNo: isNewDraft ? 'Draft' : String(state.quoteNo),
@@ -843,10 +843,14 @@
       deviceLabel: getDeviceLabel(),
     };
 
+    autoSaveState = 'saving';
+    updateAutoSaveBadge();
+
     try {
       const endpoint = isNewDraft ? '/api/quotations/create' : '/api/quotations';
       const data = await apiJson(endpoint, {
         method: 'POST',
+        keepalive,
         body: JSON.stringify(snapshot),
       });
       syncOnline = true;
@@ -864,6 +868,7 @@
         lastKnownQuoteNo = Math.max(lastKnownQuoteNo, Number(data.lastQuoteNo));
         setSavedCounter(lastKnownQuoteNo);
       }
+      autoSaveState = 'saved';
       refreshCountsFromCurrentState();
       refreshVisibleQuotationLists();
       if (showFeedback) showToast(`Saved Quotation #${state.quoteNo}`);
@@ -879,6 +884,7 @@
       const pending = loadJsonList(PENDING_QUOTES_KEY).filter((p) => String(p.quoteNo) !== String(snapshot.quoteNo));
       pending.push(snapshot);
       saveJsonList(PENDING_QUOTES_KEY, pending);
+      autoSaveState = 'offline';
       refreshCountsFromCurrentState();
       refreshVisibleQuotationLists();
       if (showFeedback) {
@@ -888,7 +894,115 @@
     }
   }
 
+  function updateAutoSaveBadge() {
+    const badge = el('autoSaveBadge');
+    if (!badge) return;
+    const isDraft = !state.quoteNo || String(state.quoteNo).toLowerCase() === 'draft';
+    const hasItem = Calc.hasWrittenItem(state.items);
+
+    if (!hasItem) {
+      badge.textContent = isDraft ? 'Auto-save: Add 1+ item' : `Saved #${state.quoteNo} (needs 1+ item to update)`;
+      badge.className = 'autosave-badge autosave-idle';
+      return;
+    }
+    if (autoSaveState === 'saving' || autoSaveState === 'pending') {
+      badge.textContent = '⏳ Auto-saving...';
+      badge.className = 'autosave-badge autosave-saving';
+      return;
+    }
+    if (!isDraft && (autoSaveState === 'saved' || autoSaveState === 'idle')) {
+      badge.textContent = syncOnline ? `✓ Auto-saved #${state.quoteNo}` : `💾 Auto-saved #${state.quoteNo} (offline)`;
+      badge.className = syncOnline ? 'autosave-badge autosave-saved' : 'autosave-badge autosave-offline';
+      return;
+    }
+    if (autoSaveState === 'offline') {
+      badge.textContent = '💾 Auto-saved offline (queued)';
+      badge.className = 'autosave-badge autosave-offline';
+      return;
+    }
+    badge.textContent = '⏳ Auto-saving...';
+    badge.className = 'autosave-badge autosave-saving';
+  }
+
+  function scheduleAutoSave() {
+    if (autoSaveTimer) {
+      clearTimeout(autoSaveTimer);
+      autoSaveTimer = null;
+    }
+    if (!Calc.hasWrittenItem(state.items)) {
+      autoSaveState = 'idle';
+      updateAutoSaveBadge();
+      return;
+    }
+    autoSaveState = 'pending';
+    updateAutoSaveBadge();
+    autoSaveTimer = setTimeout(() => {
+      autoSaveTimer = null;
+      saveCurrentToHistory({ showFeedback: false, isAuto: true });
+    }, 1200);
+  }
+
+  function markDraftEdited() {
+    saveDraft();
+    scheduleAutoSave();
+  }
+
+  async function flushPendingAutoSave({ keepalive = false } = {}) {
+    if (autoSaveTimer) {
+      clearTimeout(autoSaveTimer);
+      autoSaveTimer = null;
+      if (Calc.hasWrittenItem(state.items)) {
+        return saveCurrentToHistory({ showFeedback: false, isAuto: true, keepalive });
+      }
+    }
+    if (activeSavePromise) {
+      return activeSavePromise;
+    }
+    return true;
+  }
+
+  async function saveCurrentToHistory({ showFeedback = false, isAuto = false, keepalive = false } = {}) {
+    const canSave = isAuto ? Calc.hasWrittenItem(state.items) : hasQuoteContent(state);
+    if (!canSave) {
+      if (showFeedback) showToast('Add customer details or at least 1 item before saving');
+      return false;
+    }
+
+    if (autoSaveTimer) {
+      clearTimeout(autoSaveTimer);
+      autoSaveTimer = null;
+    }
+
+    if (activeSavePromise) {
+      saveDirtyAfterInFlight = true;
+      return activeSavePromise;
+    }
+
+    activeSavePromise = (async () => {
+      let ok = true;
+      let feedbackPending = showFeedback;
+      do {
+        saveDirtyAfterInFlight = false;
+        const stillCanSave = isAuto ? Calc.hasWrittenItem(state.items) : hasQuoteContent(state);
+        if (!stillCanSave) break;
+        ok = await performSingleSave({ showFeedback: feedbackPending, keepalive });
+        feedbackPending = false;
+      } while (saveDirtyAfterInFlight && Calc.hasWrittenItem(state.items));
+      return ok;
+    })();
+
+    try {
+      return await activeSavePromise;
+    } finally {
+      activeSavePromise = null;
+    }
+  }
+
   function applyStateToForm(targetState, { focusIndex = null } = {}) {
+    if (autoSaveTimer) {
+      clearTimeout(autoSaveTimer);
+      autoSaveTimer = null;
+    }
     state.quoteNo = String(targetState.quoteNo || getSavedCounter());
     state.quoteDate = targetState.quoteDate || todayDateString();
     state.customerDetails = targetState.customerDetails || '';
@@ -902,6 +1016,7 @@
         }))
       : [createEmptyItem(), createEmptyItem(), createEmptyItem()];
     state.items = items;
+    autoSaveState = state.quoteNo && String(state.quoteNo).toLowerCase() !== 'draft' ? 'saved' : 'idle';
 
     el('quoteNoDisplay').textContent = state.quoteNo;
     el('quoteDate').value = state.quoteDate;
@@ -910,6 +1025,7 @@
     el('quoteNote').value = state.note;
     syncPrintMirrors();
     renderItems({ focusIndex });
+    updateAutoSaveBadge();
   }
 
   function bindHeaderFields() {
@@ -954,7 +1070,7 @@
           el('customerDetails').value = state.customerDetails;
           el('customerPhone').value = state.customerPhone;
           syncPrintMirrors();
-          saveDraft();
+          markDraftEdited();
           box.classList.add('hidden');
           showToast(`Selected ${cust.name}`);
         });
@@ -966,12 +1082,12 @@
     el('quoteDate').addEventListener('input', (e) => {
       state.quoteDate = e.target.value;
       syncPrintMirrors();
-      saveDraft();
+      markDraftEdited();
     });
     el('customerDetails').addEventListener('input', (e) => {
       state.customerDetails = e.target.value;
       syncPrintMirrors();
-      saveDraft();
+      markDraftEdited();
       renderCustomerSuggestions();
     });
     el('customerDetails').addEventListener('focus', renderCustomerSuggestions);
@@ -980,12 +1096,12 @@
     });
     el('customerPhone').addEventListener('input', (e) => {
       state.customerPhone = e.target.value;
-      saveDraft();
+      markDraftEdited();
     });
     el('quoteNote').addEventListener('input', (e) => {
       state.note = e.target.value;
       syncPrintMirrors();
-      saveDraft();
+      markDraftEdited();
     });
 
     el('btnAddItem').addEventListener('click', addItemRow);
@@ -1126,7 +1242,10 @@
       el('previewModal').classList.remove('hidden');
     }
 
-    function showDashboard() {
+    async function showDashboard() {
+      if (currentView === 'editor' && Calc.hasWrittenItem(state.items)) {
+        await flushPendingAutoSave();
+      }
       currentView = 'dashboard';
       el('dashboardView')?.classList.remove('hidden');
       el('editorView')?.classList.add('hidden');
@@ -1142,6 +1261,7 @@
       el('editorView')?.classList.remove('hidden');
       el('editorTopActions')?.classList.remove('hidden');
       el('btnDashboard')?.classList.remove('hidden');
+      updateAutoSaveBadge();
       if (focusIndex !== null) {
         setTimeout(() => {
           const inp = el('itemsBody')?.querySelectorAll('tr')[focusIndex]?.querySelector('.col-name input');
@@ -1150,10 +1270,14 @@
       }
     }
 
-    function startBlankDraftInEditor() {
-      if (currentView === 'editor' && !editingHistoryMode && state.quoteNo === 'Draft' && hasQuoteContent(state)) {
-        if (!window.confirm('Clear current unsaved draft and start a fresh quotation?')) {
-          return;
+    async function startBlankDraftInEditor() {
+      if (currentView === 'editor') {
+        if (Calc.hasWrittenItem(state.items)) {
+          await flushPendingAutoSave();
+        } else if (!editingHistoryMode && state.quoteNo === 'Draft' && hasQuoteContent(state)) {
+          if (!window.confirm('Clear current unsaved draft and start a fresh quotation?')) {
+            return;
+          }
         }
       }
       editingHistoryMode = false;
@@ -1161,7 +1285,7 @@
       applyStateToForm(createBlankDraftState(), { focusIndex: 0 });
       saveDraft();
       showEditor({ focusIndex: 0 });
-      showToast('Started new draft (numbered on Save / Print / WhatsApp)');
+      showToast('Started new draft (auto-saves once 1+ item is written)');
     }
 
     function renderQuotationCardsInto(container, query) {
@@ -1351,7 +1475,7 @@
           el('customerDetails').value = state.customerDetails;
           el('customerPhone').value = state.customerPhone;
           syncPrintMirrors();
-          saveDraft();
+          markDraftEdited();
           el('customersModal').classList.add('hidden');
           showToast(`Filled customer: ${cust.name}`);
         });
@@ -1907,6 +2031,16 @@
   connectLiveEvents();
 
   window.addEventListener('beforeprint', renderPrintPages);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && currentView === 'editor' && Calc.hasWrittenItem(state.items)) {
+      flushPendingAutoSave({ keepalive: true });
+    }
+  });
+  window.addEventListener('pagehide', () => {
+    if (currentView === 'editor' && Calc.hasWrittenItem(state.items)) {
+      flushPendingAutoSave({ keepalive: true });
+    }
+  });
   window.addEventListener('online', () => {
     syncWithServer();
   });

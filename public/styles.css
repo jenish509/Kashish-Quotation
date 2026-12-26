@@ -661,6 +661,39 @@ textarea:focus {
   border: 1px solid var(--amber-border);
 }
 
+.autosave-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.autosave-idle {
+  background: #f1f5f9;
+  color: var(--muted);
+  border: 1px solid var(--border-soft);
+}
+
+.autosave-saving {
+  background: #eff6ff;
+  color: var(--navy);
+  border: 1px solid #bfdbfe;
+}
+
+.autosave-saved {
+  background: #ecfdf5;
+  color: #166534;
+  border: 1px solid #bbf7d0;
+}
+
+.autosave-offline {
+  background: var(--amber-bg);
+  color: var(--amber-text);
+  border: 1px solid var(--amber-border);
+}
+
 .device-form-row {
   display: flex;
   gap: 8px;

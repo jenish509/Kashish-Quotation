@@ -21,6 +21,7 @@ const {
   parseCustomerBlock,
   upsertCustomer,
   filterCustomers,
+  hasWrittenItem,
 } = require('../public/quotation-calc');
 
 test('computes per-item totals and grand total accurately in paise', () => {
@@ -325,4 +326,22 @@ test('POST /api/quotations/create and Draft /api/quotations allocate numbers seq
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
+});
+
+test('hasWrittenItem requires at least one item name before auto-save can trigger', () => {
+  assert.equal(hasWrittenItem([]), false);
+  assert.equal(
+    hasWrittenItem([
+      { name: '', qty: '0', price: '' },
+      { name: '   ', qty: '5', price: '100' },
+    ]),
+    false
+  );
+  assert.equal(
+    hasWrittenItem([
+      { name: '', qty: '0', price: '' },
+      { name: 'Cotton Gown', qty: '0', price: '' },
+    ]),
+    true
+  );
 });
