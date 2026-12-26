@@ -1364,7 +1364,24 @@ textarea:focus {
     border-top: 1.5px solid #1e3a8a !important;
     padding: 2px 4px !important;
     font-size: 15px !important;
+    font-weight: 800 !important;
     height: auto !important;
+  }
+
+  .items-tfoot tr.grand-total-row td,
+  .items-tfoot tr.grand-total-row strong {
+    font-weight: 800 !important;
+    color: #0f172a;
+  }
+
+  .items-tfoot tr.grand-total-gap td {
+    height: 26px !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    border-left: none !important;
+    border-right: none !important;
+    border-top: 1px solid #94a3b8 !important;
+    border-bottom: 1.5px solid #1e3a8a !important;
   }
 
   .tfoot-meta {

@@ -471,17 +471,28 @@
       }
       table.appendChild(tbody);
 
-      // Print Total Quantity & Grand Total ONLY at the very end when all items are done
+      // Print Total Quantity & Grand Total ONLY at the very end after a 2-line gap, in bold
       if (isLastPage) {
         const tfoot = document.createElement('tfoot');
         tfoot.className = 'items-tfoot';
+
+        const gapTr = document.createElement('tr');
+        gapTr.className = 'grand-total-gap';
+        gapTr.setAttribute('aria-hidden', 'true');
+        const gapTd = document.createElement('td');
+        gapTd.colSpan = 5;
+        gapTr.appendChild(gapTd);
+        tfoot.appendChild(gapTr);
+
         const ftr = document.createElement('tr');
         ftr.className = 'grand-total-row';
 
         const tdLabel = document.createElement('td');
         tdLabel.colSpan = 2;
         tdLabel.className = 'tfoot-label';
-        tdLabel.textContent = 'Grand Total';
+        const strongLabel = document.createElement('strong');
+        strongLabel.textContent = 'Grand Total';
+        tdLabel.appendChild(strongLabel);
 
         const tdQtyTotal = document.createElement('td');
         tdQtyTotal.className = 'num-cell';

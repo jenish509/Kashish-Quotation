@@ -312,9 +312,10 @@
         });
       }
 
-      // Grand Total in tfoot on last page
+      // Grand Total in tfoot on last page (leave ~2 lines gap and render bold)
       const isLast = pageIdx === pagesRows.length - 1;
       if (isLast) {
+        y += 38;
         const footH = 44;
         ctx.fillStyle = '#eff6ff';
         ctx.fillRect(xSr, y, contentW, footH);
