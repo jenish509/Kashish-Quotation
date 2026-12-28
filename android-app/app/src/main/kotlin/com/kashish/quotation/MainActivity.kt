@@ -85,8 +85,17 @@ class MainActivity : ComponentActivity() {
       object : OnBackPressedCallback(true) {
         override fun handleOnBackPressed() {
           val wv = webViewRef
-          if (wv != null && wv.canGoBack()) {
-            wv.goBack()
+          if (wv != null) {
+            wv.evaluateJavascript("window.__handleHardwareBack ? window.__handleHardwareBack() : false") { result ->
+              if (result != "true") {
+                if (wv.canGoBack()) {
+                  wv.goBack()
+                } else {
+                  isEnabled = false
+                  onBackPressedDispatcher.onBackPressed()
+                }
+              }
+            }
           } else {
             isEnabled = false
             onBackPressedDispatcher.onBackPressed()

@@ -333,9 +333,27 @@ function createQuotationServer(options = {}) {
           const result = await store.deleteQuotation(quoteNo);
           broadcast('quotations_updated', {
             quotations: result.quotations,
+            deletedQuotations: result.deletedQuotations,
             lastQuoteNo: result.lastQuoteNo,
             deletedQuoteNo: result.deletedQuoteNo || quoteNo,
           });
+          sendJson(res, 200, result);
+          return;
+        }
+
+        if (req.method === 'POST' && pathname === '/api/deleted-quotations/delete-bulk') {
+          const body = await readJsonBody(req);
+          const ids = Array.isArray(body && body.ids) ? body.ids : [];
+          const result = await store.permanentlyDeleteQuotations(ids);
+          broadcast('deleted_quotations_updated', { deletedQuotations: result.deletedQuotations });
+          sendJson(res, 200, result);
+          return;
+        }
+
+        if (req.method === 'DELETE' && pathname.startsWith('/api/deleted-quotations/')) {
+          const id = decodeURIComponent(pathname.slice('/api/deleted-quotations/'.length));
+          const result = await store.permanentlyDeleteQuotations([id]);
+          broadcast('deleted_quotations_updated', { deletedQuotations: result.deletedQuotations });
           sendJson(res, 200, result);
           return;
         }

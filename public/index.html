@@ -62,6 +62,7 @@
           <div class="dash-hero-actions">
             <button type="button" id="btnDashNewQuote" class="btn btn-add dash-cta">➕ New Quotation</button>
             <button type="button" id="btnDashCustomers" class="btn btn-chip">👥 Customer Directory</button>
+            <button type="button" id="btnDashDeleted" class="btn btn-chip">🗑 Deleted Quotations <span id="deletedCount" class="pill-count">0</span></button>
             <span id="dashSyncBadge" class="sync-badge sync-online">🟢 Multi-Device Synced</span>
           </div>
         </div>
@@ -314,6 +315,33 @@
         <input id="historySearchInput" type="search" placeholder="Search by Quotation No., customer name, phone, or item..." />
       </div>
       <div id="historyList" class="modal-list"></div>
+    </div>
+  </div>
+
+  <!-- Deleted Quotations Modal -->
+  <div id="deletedModal" class="preview-modal hidden no-print" role="dialog" aria-modal="true" aria-labelledby="deletedModalTitle">
+    <div class="preview-card modal-card-wide">
+      <div class="preview-toolbar">
+        <div>
+          <h2 id="deletedModalTitle">Deleted Quotations</h2>
+          <p class="modal-sub">Deleted bills are kept here until you permanently delete them</p>
+        </div>
+        <button type="button" id="btnCloseDeleted" class="btn-close-modal" aria-label="Close deleted quotations">✕</button>
+      </div>
+
+      <div class="deleted-toolbar">
+        <label class="deleted-select-all">
+          <input type="checkbox" id="chkSelectAllDeleted" />
+          <span>Select All</span>
+          <span id="deletedSelectedCount" class="deleted-selected-count">(0 selected)</span>
+        </label>
+        <button type="button" id="btnDeleteSelectedDeleted" class="btn-chip btn-chip-danger" disabled>🗑 Delete Selected</button>
+      </div>
+
+      <div class="modal-search-bar">
+        <input id="deletedSearchInput" type="search" placeholder="Search deleted #, customer, phone, or item..." />
+      </div>
+      <div id="deletedList" class="modal-list"></div>
     </div>
   </div>
 

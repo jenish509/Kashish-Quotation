@@ -5,10 +5,12 @@
   const STORAGE_KEY = 'kashish_quotation_draft_v2';
   const COUNTER_KEY = 'kashish_quotation_counter_v1';
   const HISTORY_KEY = 'kashish_quotation_history_v1';
+  const DELETED_HISTORY_KEY = 'kashish_quotation_deleted_v1';
   const CUSTOMERS_KEY = 'kashish_quotation_customers_v1';
   const DEVICE_LABEL_KEY = 'kashish_device_label_v1';
   const PENDING_QUOTES_KEY = 'kashish_pending_quotes_v1';
   const PENDING_DELETES_KEY = 'kashish_pending_deletes_v1';
+  const PENDING_PERM_DELETES_KEY = 'kashish_pending_perm_deletes_v1';
   const PENDING_CUSTOMERS_KEY = 'kashish_pending_customers_v1';
   const RESET_EPOCH_KEY = 'kashish_reset_epoch_v1';
 
@@ -123,7 +125,9 @@
   }
 
   let historyList = loadJsonList(HISTORY_KEY);
+  let deletedList = loadJsonList(DELETED_HISTORY_KEY);
   let customersList = loadJsonList(CUSTOMERS_KEY);
+  let selectedDeletedIds = new Set();
 
   function saveDraft() {
     if (editingHistoryMode) return;
@@ -216,6 +220,8 @@
     if (dashQuotes) dashQuotes.textContent = String(historyList.length);
     const dashCusts = el('dashTotalCustomers');
     if (dashCusts) dashCusts.textContent = String(customersList.length);
+    const delCountEl = el('deletedCount');
+    if (delCountEl) delCountEl.textContent = String(deletedList.length);
 
     const draftBanner = el('dashDraftBanner');
     const draftMeta = el('dashDraftMeta');
@@ -824,6 +830,19 @@
       saveJsonList(PENDING_DELETES_KEY, remainingDel);
     }
 
+    const pendingPermDeletes = loadJsonList(PENDING_PERM_DELETES_KEY);
+    if (pendingPermDeletes.length > 0) {
+      try {
+        await apiJson('/api/deleted-quotations/delete-bulk', {
+          method: 'POST',
+          body: JSON.stringify({ ids: pendingPermDeletes }),
+        });
+        saveJsonList(PENDING_PERM_DELETES_KEY, []);
+      } catch {
+        // retry on next sync
+      }
+    }
+
     const pendingQuotes = loadJsonList(PENDING_QUOTES_KEY);
     if (pendingQuotes.length > 0) {
       const remaining = [];
@@ -1399,14 +1418,34 @@
       refreshVisibleQuotationLists();
     }
 
-    function showEditor({ focusIndex = null } = {}) {
+    function showEditor({ focusIndex = null, focusCustomer = false } = {}) {
       currentView = 'editor';
       el('dashboardView')?.classList.add('hidden');
       el('editorView')?.classList.remove('hidden');
       el('editorTopActions')?.classList.remove('hidden');
       el('btnDashboard')?.classList.remove('hidden');
       updateAutoSaveBadge();
-      if (focusIndex !== null) {
+      if (!window.AndroidApp && typeof window.history?.pushState === 'function') {
+        try {
+          window.history.pushState({ view: 'editor' }, '');
+        } catch {
+          // ignore
+        }
+      }
+      if (focusCustomer) {
+        setTimeout(() => {
+          const custInput = el('customerDetails');
+          if (custInput) {
+            custInput.focus();
+            const len = custInput.value.length;
+            try {
+              custInput.setSelectionRange(len, len);
+            } catch {
+              // ignore
+            }
+          }
+        }, 40);
+      } else if (focusIndex !== null) {
         setTimeout(() => {
           const inp = el('itemsBody')?.querySelectorAll('tr')[focusIndex]?.querySelector('.col-name input');
           inp?.focus();
@@ -1487,9 +1526,9 @@
       }
       editingHistoryMode = false;
       stashedDraft = null;
-      applyStateToForm(createBlankDraftState(), { focusIndex: 0 });
+      applyStateToForm(createBlankDraftState());
       saveDraft();
-      showEditor({ focusIndex: 0 });
+      showEditor({ focusCustomer: true });
       showToast('Started new draft (auto-saves once 1+ item is written)');
     }
 
@@ -1618,6 +1657,19 @@
           const pendingQ = loadJsonList(PENDING_QUOTES_KEY).filter((p) => String(p.quoteNo) !== deletedNo);
           saveJsonList(PENDING_QUOTES_KEY, pendingQ);
 
+          const deletedEntry = historyList.find((h) => String(h.quoteNo) === deletedNo);
+          if (deletedEntry) {
+            deletedList = [
+              {
+                ...deletedEntry,
+                id: `del_${deletedNo}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                deletedAt: new Date().toISOString(),
+              },
+              ...deletedList,
+            ].slice(0, 300);
+            saveJsonList(DELETED_HISTORY_KEY, deletedList);
+          }
+
           historyList = historyList.filter((h) => String(h.quoteNo) !== deletedNo);
           saveJsonList(HISTORY_KEY, historyList);
           const maxRemaining = historyList.reduce((mx, h) => {
@@ -1637,6 +1689,10 @@
               if (Array.isArray(res.quotations)) {
                 historyList = res.quotations;
                 saveJsonList(HISTORY_KEY, historyList);
+              }
+              if (Array.isArray(res.deletedQuotations)) {
+                deletedList = res.deletedQuotations;
+                saveJsonList(DELETED_HISTORY_KEY, deletedList);
               }
               if (res.lastQuoteNo !== undefined) {
                 lastKnownQuoteNo = Number(res.lastQuoteNo || 0);
@@ -1674,8 +1730,171 @@
     function renderHistoryList() {
       renderQuotationCardsInto(el('historyList'), el('historySearchInput')?.value || '');
       renderQuotationCardsInto(el('dashRecentList'), el('dashHistorySearch')?.value || '');
+      renderDeletedList();
     }
     window._refreshQuotationLists = renderHistoryList;
+
+    function updateDeletedToolbarState(visibleItems) {
+      const visibleIds = visibleItems.map((d) => String(d.id || '')).filter(Boolean);
+      const selectedCount = visibleIds.filter((id) => selectedDeletedIds.has(id)).length;
+      const totalSelected = selectedDeletedIds.size;
+      const chkAll = el('chkSelectAllDeleted');
+      if (chkAll) {
+        chkAll.checked = visibleIds.length > 0 && selectedCount === visibleIds.length;
+        chkAll.indeterminate = selectedCount > 0 && selectedCount < visibleIds.length;
+        chkAll.disabled = visibleIds.length === 0;
+      }
+      const countSpan = el('deletedSelectedCount');
+      if (countSpan) countSpan.textContent = `(${totalSelected} selected)`;
+      const delSelBtn = el('btnDeleteSelectedDeleted');
+      if (delSelBtn) {
+        delSelBtn.disabled = totalSelected === 0;
+        delSelBtn.textContent = totalSelected > 0 ? `🗑 Delete Selected (${totalSelected})` : '🗑 Delete Selected';
+      }
+    }
+
+    async function permanentlyDeleteIds(ids) {
+      const cleanIds = (Array.isArray(ids) ? ids : []).map((x) => String(x || '').trim()).filter(Boolean);
+      if (cleanIds.length === 0) return;
+      const idSet = new Set(cleanIds);
+      deletedList = deletedList.filter((d) => !idSet.has(String(d && d.id)));
+      cleanIds.forEach((id) => selectedDeletedIds.delete(id));
+      saveJsonList(DELETED_HISTORY_KEY, deletedList);
+      renderDeletedList();
+      refreshCountsFromCurrentState();
+
+      try {
+        const res =
+          cleanIds.length === 1
+            ? await apiJson(`/api/deleted-quotations/${encodeURIComponent(cleanIds[0])}`, { method: 'DELETE' })
+            : await apiJson('/api/deleted-quotations/delete-bulk', {
+                method: 'POST',
+                body: JSON.stringify({ ids: cleanIds }),
+              });
+        syncOnline = true;
+        if (Array.isArray(res.deletedQuotations)) {
+          deletedList = res.deletedQuotations;
+          saveJsonList(DELETED_HISTORY_KEY, deletedList);
+          renderDeletedList();
+          refreshCountsFromCurrentState();
+        }
+      } catch {
+        syncOnline = false;
+        const pending = loadJsonList(PENDING_PERM_DELETES_KEY);
+        const merged = Array.from(new Set(pending.concat(cleanIds)));
+        saveJsonList(PENDING_PERM_DELETES_KEY, merged);
+        refreshCountsFromCurrentState();
+      }
+    }
+
+    function renderDeletedList() {
+      const container = el('deletedList');
+      if (!container) return;
+      const query = el('deletedSearchInput')?.value || '';
+      const filtered = Calc.filterQuotationHistory(deletedList, query);
+      const validIds = new Set(deletedList.map((d) => String(d && d.id)));
+      selectedDeletedIds.forEach((id) => {
+        if (!validIds.has(id)) selectedDeletedIds.delete(id);
+      });
+      container.innerHTML = '';
+
+      if (filtered.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'modal-empty';
+        empty.textContent =
+          deletedList.length === 0
+            ? 'No deleted quotations.'
+            : 'No deleted quotations match your search.';
+        container.appendChild(empty);
+        updateDeletedToolbarState([]);
+        return;
+      }
+
+      filtered.forEach((entry) => {
+        const entryId = String(entry.id || '');
+        const card = document.createElement('div');
+        card.className = 'saved-card';
+
+        const top = document.createElement('div');
+        top.className = 'saved-card-top';
+
+        const headWrap = document.createElement('div');
+        headWrap.className = 'deleted-card-head';
+
+        const chk = document.createElement('input');
+        chk.type = 'checkbox';
+        chk.className = 'deleted-item-checkbox';
+        chk.checked = selectedDeletedIds.has(entryId);
+        chk.setAttribute('aria-label', `Select deleted Quotation #${entry.quoteNo}`);
+        chk.addEventListener('change', () => {
+          if (chk.checked) {
+            selectedDeletedIds.add(entryId);
+          } else {
+            selectedDeletedIds.delete(entryId);
+          }
+          updateDeletedToolbarState(filtered);
+        });
+
+        const left = document.createElement('div');
+        const title = document.createElement('div');
+        title.className = 'saved-card-title';
+        const custFirstLine = Calc.parseCustomerBlock(entry.customerDetails).name || 'Walk-in Customer';
+        title.textContent = `#${entry.quoteNo} — ${custFirstLine}`;
+        const meta = document.createElement('div');
+        meta.className = 'saved-card-meta';
+        const deletedDateStr = entry.deletedAt ? Calc.formatDateDDMMYYYY(entry.deletedAt.slice(0, 10)) : '';
+        const deletedPart = deletedDateStr ? `Deleted ${deletedDateStr} · ` : '';
+        meta.textContent = `${deletedPart}${entry.totalItems || 0} items · Qty ${entry.totalQty || 0}`;
+        left.appendChild(title);
+        left.appendChild(meta);
+
+        headWrap.appendChild(chk);
+        headWrap.appendChild(left);
+
+        const total = document.createElement('div');
+        total.className = 'saved-card-amount';
+        total.textContent = Calc.formatInr(entry.grandTotalPaise || 0);
+
+        top.appendChild(headWrap);
+        top.appendChild(total);
+        card.appendChild(top);
+
+        const actions = document.createElement('div');
+        actions.className = 'saved-card-actions';
+
+        const btnView = document.createElement('button');
+        btnView.type = 'button';
+        btnView.className = 'btn-chip';
+        btnView.textContent = '👁 View';
+        btnView.addEventListener('click', () => {
+          el('deletedModal')?.classList.add('hidden');
+          openPreviewModal(entry);
+        });
+
+        const btnPermDel = document.createElement('button');
+        btnPermDel.type = 'button';
+        btnPermDel.className = 'btn-chip btn-chip-danger';
+        btnPermDel.textContent = '🗑 Delete Forever';
+        btnPermDel.addEventListener('click', async () => {
+          const confirmed = await askConfirm({
+            title: `Permanently Delete #${entry.quoteNo}?`,
+            message: `Permanently delete Quotation #${entry.quoteNo} from Deleted Quotations? This cannot be undone.`,
+            confirmText: '🗑 Delete Forever',
+            danger: true,
+          });
+          if (!confirmed) return;
+          await permanentlyDeleteIds([entryId]);
+          showToast(`Permanently deleted Quotation #${entry.quoteNo}`);
+        });
+
+        actions.appendChild(btnView);
+        actions.appendChild(btnPermDel);
+        card.appendChild(actions);
+        container.appendChild(card);
+      });
+
+      updateDeletedToolbarState(filtered);
+    }
 
     function resetCustomerForm() {
       el('custFormId').value = '';
@@ -1875,6 +2094,44 @@
     el('btnBackDashboard')?.addEventListener('click', showDashboard);
     el('btnDashNewQuote')?.addEventListener('click', startBlankDraftInEditor);
     el('btnDashCustomers')?.addEventListener('click', () => el('btnCustomers').click());
+    el('btnDashDeleted')?.addEventListener('click', () => {
+      selectedDeletedIds.clear();
+      renderDeletedList();
+      el('deletedModal')?.classList.remove('hidden');
+      setTimeout(() => el('deletedSearchInput')?.focus(), 20);
+    });
+    el('btnCloseDeleted')?.addEventListener('click', () => el('deletedModal')?.classList.add('hidden'));
+    el('deletedModal')?.addEventListener('click', (e) => {
+      if (e.target === el('deletedModal')) el('deletedModal').classList.add('hidden');
+    });
+    el('deletedSearchInput')?.addEventListener('input', renderDeletedList);
+    el('chkSelectAllDeleted')?.addEventListener('change', (e) => {
+      const checked = Boolean(e.target && e.target.checked);
+      const filtered = Calc.filterQuotationHistory(deletedList, el('deletedSearchInput')?.value || '');
+      filtered.forEach((d) => {
+        const id = String(d && d.id);
+        if (!id) return;
+        if (checked) {
+          selectedDeletedIds.add(id);
+        } else {
+          selectedDeletedIds.delete(id);
+        }
+      });
+      renderDeletedList();
+    });
+    el('btnDeleteSelectedDeleted')?.addEventListener('click', async () => {
+      const ids = Array.from(selectedDeletedIds);
+      if (ids.length === 0) return;
+      const confirmed = await askConfirm({
+        title: 'Permanently Delete Selected?',
+        message: `Permanently delete ${ids.length} selected quotation(s)? This cannot be undone.`,
+        confirmText: `🗑 Delete (${ids.length})`,
+        danger: true,
+      });
+      if (!confirmed) return;
+      await permanentlyDeleteIds(ids);
+      showToast(`Permanently deleted ${ids.length} quotation(s)`);
+    });
     el('dashHistorySearch')?.addEventListener('input', renderHistoryList);
     el('btnResumeDraft')?.addEventListener('click', () => {
       editingHistoryMode = false;
@@ -2021,11 +2278,41 @@
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
         el('previewModal')?.classList.add('hidden');
+        el('deletedModal')?.classList.add('hidden');
         el('historyModal')?.classList.add('hidden');
         el('customersModal')?.classList.add('hidden');
         el('devicesModal')?.classList.add('hidden');
       }
     });
+
+    window.__handleHardwareBack = function () {
+      const confirmModal = el('confirmModal');
+      if (confirmModal && !confirmModal.classList.contains('hidden')) {
+        el('btnConfirmCancel')?.click();
+        return true;
+      }
+      const modals = ['previewModal', 'deletedModal', 'historyModal', 'customersModal', 'devicesModal'];
+      for (const mId of modals) {
+        const m = el(mId);
+        if (m && !m.classList.contains('hidden')) {
+          m.classList.add('hidden');
+          return true;
+        }
+      }
+      if (currentView === 'editor') {
+        showDashboard();
+        return true;
+      }
+      return false;
+    };
+
+    if (!window.AndroidApp) {
+      window.addEventListener('popstate', () => {
+        if (currentView === 'editor') {
+          showDashboard();
+        }
+      });
+    }
 
     async function loadLanUrls() {
       const container = el('lanUrlsList');
@@ -2192,21 +2479,26 @@
     try {
       localStorage.removeItem(STORAGE_KEY);
       localStorage.removeItem(HISTORY_KEY);
+      localStorage.removeItem(DELETED_HISTORY_KEY);
       localStorage.removeItem(CUSTOMERS_KEY);
       localStorage.removeItem(PENDING_QUOTES_KEY);
       localStorage.removeItem(PENDING_DELETES_KEY);
+      localStorage.removeItem(PENDING_PERM_DELETES_KEY);
       localStorage.removeItem(PENDING_CUSTOMERS_KEY);
       localStorage.setItem(COUNTER_KEY, '0');
     } catch {
       // ignore
     }
     historyList = [];
+    deletedList = [];
+    selectedDeletedIds.clear();
     customersList = [];
     lastKnownQuoteNo = 0;
     editingHistoryMode = false;
     stashedDraft = null;
     applyStateToForm(createBlankDraftState());
     el('historyModal')?.classList.add('hidden');
+    el('deletedModal')?.classList.add('hidden');
     el('customersModal')?.classList.add('hidden');
     el('dashboardView')?.classList.remove('hidden');
     el('editorView')?.classList.add('hidden');
@@ -2256,6 +2548,10 @@
         historyList = snap.quotations;
         saveJsonList(HISTORY_KEY, historyList);
       }
+      if (Array.isArray(snap.deletedQuotations)) {
+        deletedList = snap.deletedQuotations;
+        saveJsonList(DELETED_HISTORY_KEY, deletedList);
+      }
       if (Array.isArray(snap.customers)) {
         customersList = snap.customers;
         saveJsonList(CUSTOMERS_KEY, customersList);
@@ -2303,6 +2599,10 @@
         if (Array.isArray(data.quotations)) {
           historyList = data.quotations;
           saveJsonList(HISTORY_KEY, historyList);
+          if (Array.isArray(data.deletedQuotations)) {
+            deletedList = data.deletedQuotations;
+            saveJsonList(DELETED_HISTORY_KEY, deletedList);
+          }
           if (data.lastQuoteNo !== undefined) {
             lastKnownQuoteNo = Number(data.lastQuoteNo || 0);
             setSavedCounter(lastKnownQuoteNo);
@@ -2311,6 +2611,19 @@
             window._clearOpenEditorIfDeleted(data.deletedQuoteNo);
           }
           refreshVisibleQuotationLists();
+          refreshCountsFromCurrentState();
+        }
+      } catch {
+        // ignore
+      }
+    });
+    eventSource.addEventListener('deleted_quotations_updated', (e) => {
+      try {
+        const data = JSON.parse(e.data || '{}');
+        if (Array.isArray(data.deletedQuotations)) {
+          deletedList = data.deletedQuotations;
+          saveJsonList(DELETED_HISTORY_KEY, deletedList);
+          renderDeletedList();
           refreshCountsFromCurrentState();
         }
       } catch {

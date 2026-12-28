@@ -899,6 +899,61 @@ textarea:focus {
   background: #fee2e2;
 }
 
+.btn-chip .pill-count {
+  background: #e2e8f0;
+  color: var(--navy);
+  margin-left: 4px;
+}
+
+.deleted-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+}
+
+.deleted-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.deleted-select-all input[type="checkbox"],
+.deleted-item-checkbox {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--navy);
+  cursor: pointer;
+}
+
+.deleted-selected-count {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.deleted-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex: 1;
+}
+
+#btnDeleteSelectedDeleted:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .btn-ghost {
   background: #ffffff;
   color: var(--muted);

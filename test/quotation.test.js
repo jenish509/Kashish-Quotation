@@ -368,10 +368,13 @@ test('deleting the latest saved quotation rolls back counter while deleting from
       assert.equal(res.quotation.quoteNo, String(i));
     }
 
-    // Delete #5 from between: #6..#10 keep their original numbers and counter stays at 10
+    // Delete #5 from between: #6..#10 keep their original numbers, counter stays at 10,
+    // and #5 moves into deletedQuotations
     const del5 = await fetch(`${base}/api/quotations/5`, { method: 'DELETE' }).then((r) => r.json());
     assert.equal(del5.lastQuoteNo, 10);
     assert.equal(del5.quotations.length, 9);
+    assert.equal(del5.deletedQuotations.length, 1);
+    assert.equal(del5.deletedQuotations[0].quoteNo, '5');
     assert.deepEqual(
       del5.quotations.map((q) => q.quoteNo).sort((a, b) => Number(a) - Number(b)),
       ['1', '2', '3', '4', '6', '7', '8', '9', '10']
@@ -380,6 +383,28 @@ test('deleting the latest saved quotation rolls back counter while deleting from
     // Delete latest (#10): counter rolls back to 9 so next quotation starts from #10
     const del10 = await fetch(`${base}/api/quotations/10`, { method: 'DELETE' }).then((r) => r.json());
     assert.equal(del10.lastQuoteNo, 9);
+    assert.equal(del10.deletedQuotations.length, 2);
+
+    // Sync includes deletedQuotations
+    const syncAfterDel = await fetch(`${base}/api/sync`).then((r) => r.json());
+    assert.equal(syncAfterDel.deletedQuotations.length, 2);
+
+    // Permanently delete single deleted entry (#10)
+    const del10Id = del10.deletedQuotations.find((d) => d.quoteNo === '10').id;
+    const permSingle = await fetch(`${base}/api/deleted-quotations/${encodeURIComponent(del10Id)}`, {
+      method: 'DELETE',
+    }).then((r) => r.json());
+    assert.equal(permSingle.deletedQuotations.length, 1);
+    assert.equal(permSingle.deletedQuotations[0].quoteNo, '5');
+
+    // Permanently delete remaining deleted entry via delete-bulk
+    const permBulk = await fetch(`${base}/api/deleted-quotations/delete-bulk`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: permSingle.deletedQuotations.map((d) => d.id) }),
+    }).then((r) => r.json());
+    assert.equal(permBulk.deletedQuotations.length, 0);
+
     const recreate10 = await fetch(`${base}/api/quotations/create`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
