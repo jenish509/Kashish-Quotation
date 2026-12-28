@@ -10,9 +10,11 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.print.PrintAttributes
 import android.print.PrintManager
+import android.provider.Settings
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -44,8 +46,12 @@ import com.kashish.quotation.ui.theme.ShopKhataLedgerTheme
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : ComponentActivity() {
   companion object {
@@ -58,9 +64,20 @@ class MainActivity : ComponentActivity() {
   }
 
   private var webViewRef: WebView? = null
+  private val updateCheckInProgress = AtomicBoolean(false)
+  private val apkDownloadInProgress = AtomicBoolean(false)
+  @Volatile private var lastUpdateCheckMs = 0L
+  @Volatile private var webUpdateReady = false
+  @Volatile private var pendingWebVersion = ""
+  @Volatile private var availableApkUpdate: JSONObject? = null
+  @Volatile private var apkDownloading = false
+  @Volatile private var apkDownloadProgress = 0
+  @Volatile private var apkErrorMessage = ""
+  @Volatile private var pendingInstallApkFile: File? = null
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    clearStaleWebOtaIfNeeded()
     enableEdgeToEdge()
 
     onBackPressedDispatcher.addCallback(
@@ -82,6 +99,314 @@ class MainActivity : ComponentActivity() {
       ShopKhataLedgerTheme {
         QuotationWebScreen()
       }
+    }
+    checkForUpdatesInBackground(force = true)
+  }
+
+  override fun onResume() {
+    super.onResume()
+    val pendingApk = pendingInstallApkFile
+    if (pendingApk != null && pendingApk.exists()) {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packageManager.canRequestPackageInstalls()) {
+        pendingInstallApkFile = null
+        launchApkInstaller(pendingApk)
+      }
+    }
+    if (System.currentTimeMillis() - lastUpdateCheckMs > 300_000L) {
+      checkForUpdatesInBackground(force = false)
+    }
+  }
+
+  private fun clearStaleWebOtaIfNeeded() {
+    try {
+      val otaDir = File(filesDir, "web_ota")
+      if (!otaDir.exists()) return
+      val verFile = File(otaDir, "bundled_apk_version.txt")
+      val recorded = if (verFile.exists()) verFile.readText(Charsets.UTF_8).trim() else ""
+      if (recorded != BuildConfig.VERSION_CODE.toString()) {
+        otaDir.deleteRecursively()
+      }
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun getActiveWebVersion(): String {
+    return try {
+      val otaDir = File(filesDir, "web_ota")
+      val apkVerFile = File(otaDir, "bundled_apk_version.txt")
+      val webVerFile = File(otaDir, "web_version.txt")
+      val idxFile = File(otaDir, "index.html")
+      if (
+        otaDir.exists() &&
+        idxFile.exists() &&
+        apkVerFile.exists() &&
+        apkVerFile.readText(Charsets.UTF_8).trim() == BuildConfig.VERSION_CODE.toString() &&
+        webVerFile.exists()
+      ) {
+        webVerFile.readText(Charsets.UTF_8).trim().ifEmpty { BuildConfig.WEB_BUNDLE_HASH }
+      } else {
+        BuildConfig.WEB_BUNDLE_HASH
+      }
+    } catch (_: Exception) {
+      BuildConfig.WEB_BUNDLE_HASH
+    }
+  }
+
+  private fun buildUpdateStatusJson(): JSONObject {
+    val obj = JSONObject()
+    obj.put("versionCode", BuildConfig.VERSION_CODE)
+    obj.put("versionName", BuildConfig.VERSION_NAME)
+    obj.put("webVersion", getActiveWebVersion())
+    obj.put("webUpdateReady", webUpdateReady)
+    obj.put("pendingWebVersion", pendingWebVersion)
+    obj.put("apkDownloading", apkDownloading)
+    obj.put("apkDownloadProgress", apkDownloadProgress)
+    obj.put("apkError", apkErrorMessage)
+    val apkMeta = availableApkUpdate
+    if (apkMeta != null) {
+      obj.put("apkUpdate", apkMeta)
+    } else {
+      obj.put("apkUpdate", JSONObject.NULL)
+    }
+    return obj
+  }
+
+  private fun notifyWebUpdateStatus() {
+    val payload = buildUpdateStatusJson().toString()
+    runOnUiThread {
+      val wv = webViewRef ?: return@runOnUiThread
+      val js = "window.__onAndroidUpdateStatus && window.__onAndroidUpdateStatus(${JSONObject.quote(payload)});"
+      wv.evaluateJavascript(js, null)
+    }
+  }
+
+  private fun fetchUrlString(urlStr: String, timeoutMs: Int = 25000): String {
+    val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+      requestMethod = "GET"
+      connectTimeout = timeoutMs
+      readTimeout = timeoutMs
+      setRequestProperty("Cache-Control", "no-store")
+    }
+    try {
+      val code = conn.responseCode
+      if (code !in 200..299) {
+        throw IOException("HTTP $code")
+      }
+      return conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+    } finally {
+      conn.disconnect()
+    }
+  }
+
+  private fun checkForUpdatesInBackground(force: Boolean) {
+    if (!force && System.currentTimeMillis() - lastUpdateCheckMs < 60_000L) return
+    if (!updateCheckInProgress.compareAndSet(false, true)) return
+    lastUpdateCheckMs = System.currentTimeMillis()
+    Thread {
+      try {
+        val baseUrl = getSavedServerUrl().trimEnd('/')
+        val raw = fetchUrlString("$baseUrl/api/app-version")
+        val meta = JSONObject(raw)
+
+        // 1. Check APK version update
+        val serverCode = meta.optInt("versionCode", 0)
+        val apkAvail = meta.optBoolean("apkAvailable", false)
+        if (serverCode > BuildConfig.VERSION_CODE && apkAvail) {
+          val apkObj = JSONObject().apply {
+            put("versionCode", serverCode)
+            put("versionName", meta.optString("versionName", ""))
+            put("apkName", meta.optString("apkName", "Kashish-Quotation.apk"))
+            put("apkUrl", meta.optString("apkUrl", "/download/app.apk"))
+            put("releaseNotes", meta.optString("releaseNotes", ""))
+            put("apkSizeBytes", meta.optLong("apkSizeBytes", 0L))
+          }
+          availableApkUpdate = apkObj
+        } else {
+          availableApkUpdate = null
+        }
+
+        // 2. Check Web OTA update (only if not already downloaded for the same webVersion)
+        val serverWebVer = meta.optString("webVersion", "").trim()
+        val currentWebVer = getActiveWebVersion()
+        if (
+          serverWebVer.isNotEmpty() &&
+          serverWebVer != currentWebVer &&
+          serverWebVer != pendingWebVersion
+        ) {
+          val filesArr = meta.optJSONArray("webFiles") ?: JSONArray()
+          if (filesArr.length() > 0) {
+            val tmpDir = File(filesDir, "web_ota_tmp")
+            if (tmpDir.exists()) tmpDir.deleteRecursively()
+            tmpDir.mkdirs()
+
+            var allOk = true
+            for (i in 0 until filesArr.length()) {
+              val rel = filesArr.optString(i, "").trimStart('/')
+              if (rel.isEmpty() || rel.contains("..")) continue
+              val fileContent = fetchUrlString("$baseUrl/$rel", 20000)
+              if (rel == "index.html" && !fileContent.contains("<html", ignoreCase = true)) {
+                allOk = false
+                break
+              }
+              if (rel == "app.js" && !fileContent.contains("QuotationCalc")) {
+                allOk = false
+                break
+              }
+              val outFile = File(tmpDir, rel)
+              outFile.parentFile?.mkdirs()
+              outFile.writeText(fileContent, Charsets.UTF_8)
+            }
+
+            if (allOk && File(tmpDir, "index.html").exists() && File(tmpDir, "app.js").exists()) {
+              File(tmpDir, "web_version.txt").writeText(serverWebVer, Charsets.UTF_8)
+              File(tmpDir, "bundled_apk_version.txt").writeText(BuildConfig.VERSION_CODE.toString(), Charsets.UTF_8)
+              val targetDir = File(filesDir, "web_ota")
+              if (targetDir.exists()) targetDir.deleteRecursively()
+              if (tmpDir.renameTo(targetDir)) {
+                webUpdateReady = true
+                pendingWebVersion = serverWebVer
+              }
+            } else {
+              tmpDir.deleteRecursively()
+            }
+          }
+        }
+        notifyWebUpdateStatus()
+      } catch (_: Exception) {
+        // Ignore offline/cold-start errors quietly
+      } finally {
+        updateCheckInProgress.set(false)
+      }
+    }.start()
+  }
+
+  private fun startApkDownloadAndInstall(rawApkUrl: String) {
+    if (!apkDownloadInProgress.compareAndSet(false, true)) return
+    apkDownloading = true
+    apkDownloadProgress = 0
+    apkErrorMessage = ""
+    notifyWebUpdateStatus()
+
+    Thread {
+      try {
+        val baseUrl = getSavedServerUrl().trimEnd('/')
+        val fullUrl = if (rawApkUrl.startsWith("http://", true) || rawApkUrl.startsWith("https://", true)) {
+          rawApkUrl
+        } else {
+          "$baseUrl/${rawApkUrl.trimStart('/')}"
+        }
+        val apksDir = File(filesDir, "apks").apply { mkdirs() }
+        val tmpApk = File(apksDir, "update-tmp.apk")
+        val finalApk = File(apksDir, "app-update.apk")
+
+        val conn = (URL(fullUrl).openConnection() as HttpURLConnection).apply {
+          requestMethod = "GET"
+          connectTimeout = 25000
+          readTimeout = 60000
+          instanceFollowRedirects = true
+        }
+        try {
+          val code = conn.responseCode
+          if (code !in 200..299) {
+            throw IOException("Server returned HTTP $code")
+          }
+          val totalBytes = conn.contentLengthLong
+          var downloaded = 0L
+          var lastReportedPct = -1
+          conn.inputStream.use { input ->
+            FileOutputStream(tmpApk).use { output ->
+              val buf = ByteArray(16 * 1024)
+              while (true) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                output.write(buf, 0, read)
+                downloaded += read
+                if (totalBytes > 0) {
+                  val pct = ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                  if (pct != lastReportedPct && (pct % 5 == 0 || pct == 100)) {
+                    lastReportedPct = pct
+                    apkDownloadProgress = pct
+                    notifyWebUpdateStatus()
+                  }
+                }
+              }
+            }
+          }
+        } finally {
+          conn.disconnect()
+        }
+
+        // Validate APK ZIP header ('PK\u0003\u0004') and minimum size
+        val header = ByteArray(4)
+        FileInputStream(tmpApk).use { fis ->
+          if (fis.read(header) < 4 || header[0] != 0x50.toByte() || header[1] != 0x4B.toByte()) {
+            throw IOException("Downloaded file is not a valid APK package")
+          }
+        }
+        if (tmpApk.length() < 100_000L) {
+          throw IOException("Downloaded APK is incomplete")
+        }
+        if (finalApk.exists()) finalApk.delete()
+        if (!tmpApk.renameTo(finalApk)) {
+          tmpApk.copyTo(finalApk, overwrite = true)
+          tmpApk.delete()
+        }
+
+        apkDownloading = false
+        apkDownloadProgress = 100
+        apkErrorMessage = ""
+        notifyWebUpdateStatus()
+
+        runOnUiThread {
+          tryInstallApkFile(finalApk)
+        }
+      } catch (e: Exception) {
+        apkDownloading = false
+        apkErrorMessage = e.message ?: "Download failed"
+        notifyWebUpdateStatus()
+      } finally {
+        apkDownloadInProgress.set(false)
+      }
+    }.start()
+  }
+
+  private fun tryInstallApkFile(apkFile: File) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+      pendingInstallApkFile = apkFile
+      AlertDialog.Builder(this)
+        .setTitle("Allow App Updates")
+        .setMessage("To install updates inside Kashish Night Wear, tap Settings, turn on 'Allow from this source', and press Back.")
+        .setPositiveButton("Open Settings") { _, _ ->
+          try {
+            val intent = Intent(
+              Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+              Uri.parse("package:$packageName")
+            )
+            startActivity(intent)
+          } catch (_: Exception) {
+            Toast.makeText(this, "Enable 'Install unknown apps' in Android Settings", Toast.LENGTH_LONG).show()
+          }
+        }
+        .setNegativeButton("Cancel") { _, _ ->
+          pendingInstallApkFile = null
+        }
+        .show()
+      return
+    }
+    launchApkInstaller(apkFile)
+  }
+
+  private fun launchApkInstaller(apkFile: File) {
+    try {
+      val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apkFile)
+      val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, "application/vnd.android.package-archive")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      startActivity(intent)
+    } catch (e: Exception) {
+      Toast.makeText(this, "Could not launch installer: ${e.message ?: "error"}", Toast.LENGTH_LONG).show()
     }
   }
 
@@ -438,6 +763,29 @@ class MainActivity : ComponentActivity() {
     fun getVersionName(): String = BuildConfig.VERSION_NAME
 
     @JavascriptInterface
+    fun getAppVersionInfo(): String = buildUpdateStatusJson().toString()
+
+    @JavascriptInterface
+    fun checkForUpdates() {
+      checkForUpdatesInBackground(force = true)
+    }
+
+    @JavascriptInterface
+    fun reloadLatestApp() {
+      webUpdateReady = false
+      runOnUiThread {
+        val wv = webViewRef ?: return@runOnUiThread
+        wv.clearCache(true)
+        wv.reload()
+      }
+    }
+
+    @JavascriptInterface
+    fun startApkUpdate(apkUrl: String) {
+      startApkDownloadAndInstall(apkUrl)
+    }
+
+    @JavascriptInterface
     fun getServerUrl(): String = getSavedServerUrl()
 
     @JavascriptInterface
@@ -572,6 +920,11 @@ class MainActivity : ComponentActivity() {
                 return super.shouldInterceptRequest(view, request)
               }
 
+              override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                notifyWebUpdateStatus()
+              }
+
               override fun shouldOverrideUrlLoading(
                 view: WebView,
                 request: WebResourceRequest
@@ -650,6 +1003,28 @@ class MainActivity : ComponentActivity() {
       clean.endsWith(".svg") -> "image/svg+xml"
       clean.endsWith(".png") -> "image/png"
       else -> "application/octet-stream"
+    }
+    try {
+      val otaDir = File(filesDir, "web_ota")
+      val apkVerFile = File(otaDir, "bundled_apk_version.txt")
+      val otaFile = File(otaDir, clean)
+      if (
+        otaDir.exists() &&
+        apkVerFile.exists() &&
+        apkVerFile.readText(Charsets.UTF_8).trim() == BuildConfig.VERSION_CODE.toString() &&
+        otaFile.exists() &&
+        otaFile.isFile
+      ) {
+        return WebResourceResponse(
+          mime,
+          "utf-8",
+          200,
+          "OK",
+          mapOf("Cache-Control" to "no-store"),
+          FileInputStream(otaFile)
+        )
+      }
+    } catch (_: Exception) {
     }
     return try {
       val stream = assets.open("web/$clean")

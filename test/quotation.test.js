@@ -409,3 +409,20 @@ test('matchCustomerSuggestions prioritizes initial prefix matches for customer a
   assert.equal(matches[1].name, 'Asha Textiles');
   assert.deepEqual(matchCustomerSuggestions(customers, ''), []);
 });
+
+test('GET /api/app-version returns app version metadata and deterministic web bundle hash', async () => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kashish-qtn-ver-'));
+  const server = createQuotationServer({ dataFile: path.join(tempDir, 'db.json') });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const ver = await fetch(`${base}/api/app-version`).then((r) => r.json());
+    assert.ok(Number.isInteger(ver.versionCode) && ver.versionCode >= 1);
+    assert.ok(typeof ver.versionName === 'string' && ver.versionName.length > 0);
+    assert.match(ver.webVersion, /^[0-9a-f]{16}$/);
+    assert.ok(Array.isArray(ver.webFiles) && ver.webFiles.includes('app.js'));
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  }
+});

@@ -2327,6 +2327,124 @@
   syncWithServer();
   connectLiveEvents();
 
+  function initAndroidInAppUpdater() {
+    const banner = el('appUpdateBanner');
+    const titleEl = el('appUpdateTitle');
+    const descEl = el('appUpdateDesc');
+    const actionBtn = el('btnAppUpdateAction');
+    const dismissBtn = el('btnAppUpdateDismiss');
+    if (!banner || !titleEl || !descEl || !actionBtn || !dismissBtn) return;
+
+    let dismissedKey = '';
+    let latestStatus = null;
+
+    function renderUpdateStatus(raw) {
+      let status = raw;
+      if (typeof raw === 'string') {
+        try {
+          status = JSON.parse(raw);
+        } catch {
+          return;
+        }
+      }
+      if (!status || typeof status !== 'object') return;
+      latestStatus = status;
+
+      const hasApkUpdate =
+        status.apkUpdate &&
+        Number(status.apkUpdate.versionCode || 0) > Number(status.versionCode || 0);
+      const hasWebUpdate = Boolean(status.webUpdateReady);
+      const isDownloading = Boolean(status.apkDownloading);
+      const apkError = String(status.apkError || '').trim();
+
+      const stateKey = isDownloading
+        ? 'downloading'
+        : apkError
+          ? `err:${apkError}`
+          : hasApkUpdate
+            ? `apk:${status.apkUpdate.versionCode}`
+            : hasWebUpdate
+              ? `web:${status.pendingWebVersion || ''}`
+              : '';
+
+      if (!stateKey || (!isDownloading && !apkError && dismissedKey === stateKey)) {
+        banner.classList.add('hidden');
+        return;
+      }
+
+      banner.classList.remove('hidden');
+      banner.classList.toggle('is-web-ready', hasWebUpdate && !hasApkUpdate && !isDownloading && !apkError);
+      dismissBtn.classList.toggle('hidden', isDownloading);
+
+      if (isDownloading) {
+        const pct = Number.isFinite(Number(status.apkDownloadProgress))
+          ? Math.max(0, Math.min(100, Math.round(Number(status.apkDownloadProgress))))
+          : 0;
+        titleEl.textContent = '⏳ Downloading App Update...';
+        descEl.textContent = pct > 0 ? `${pct}% complete — installer will open automatically` : 'Connecting to server...';
+        actionBtn.textContent = `${pct}%`;
+        actionBtn.disabled = true;
+      } else if (apkError) {
+        titleEl.textContent = '⚠️ App Update Failed';
+        descEl.textContent = apkError;
+        actionBtn.textContent = '↻ Retry Update';
+        actionBtn.disabled = false;
+      } else if (hasApkUpdate) {
+        const notes = String(status.apkUpdate.releaseNotes || '').trim();
+        titleEl.textContent = `📲 New App Update v${status.apkUpdate.versionName || ''} Available`;
+        descEl.textContent = notes || 'Tap Update Now to download and install the latest app version.';
+        actionBtn.textContent = '⬇ Update Now';
+        actionBtn.disabled = false;
+      } else if (hasWebUpdate) {
+        titleEl.textContent = '✨ New Features Ready';
+        descEl.textContent = 'Latest app screen update downloaded automatically. Tap Reload to apply now.';
+        actionBtn.textContent = '🔄 Reload Now';
+        actionBtn.disabled = false;
+      }
+    }
+
+    window.__onAndroidUpdateStatus = renderUpdateStatus;
+
+    actionBtn.addEventListener('click', () => {
+      if (!latestStatus || !window.AndroidApp) return;
+      const hasApkUpdate =
+        latestStatus.apkUpdate &&
+        Number(latestStatus.apkUpdate.versionCode || 0) > Number(latestStatus.versionCode || 0);
+      if ((hasApkUpdate || latestStatus.apkError) && typeof window.AndroidApp.startApkUpdate === 'function') {
+        const url = (latestStatus.apkUpdate && latestStatus.apkUpdate.apkUrl) || '/download/app.apk';
+        window.AndroidApp.startApkUpdate(url);
+      } else if (latestStatus.webUpdateReady && typeof window.AndroidApp.reloadLatestApp === 'function') {
+        window.AndroidApp.reloadLatestApp();
+      }
+    });
+
+    dismissBtn.addEventListener('click', () => {
+      if (latestStatus) {
+        const hasApkUpdate =
+          latestStatus.apkUpdate &&
+          Number(latestStatus.apkUpdate.versionCode || 0) > Number(latestStatus.versionCode || 0);
+        dismissedKey = hasApkUpdate
+          ? `apk:${latestStatus.apkUpdate.versionCode}`
+          : latestStatus.webUpdateReady
+            ? `web:${latestStatus.pendingWebVersion || ''}`
+            : '';
+      }
+      banner.classList.add('hidden');
+    });
+
+    if (window.AndroidApp && typeof window.AndroidApp.getAppVersionInfo === 'function') {
+      try {
+        renderUpdateStatus(window.AndroidApp.getAppVersionInfo());
+      } catch {
+        // ignore
+      }
+      if (typeof window.AndroidApp.checkForUpdates === 'function') {
+        window.AndroidApp.checkForUpdates();
+      }
+    }
+  }
+  initAndroidInAppUpdater();
+
   window.addEventListener('beforeprint', renderPrintPages);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden' && currentView === 'editor' && Calc.hasWrittenItem(state.items)) {

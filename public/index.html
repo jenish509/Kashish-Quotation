@@ -37,6 +37,18 @@
   </header>
 
   <main class="page-wrap">
+    <!-- In-App Update Notification Banner (used inside Android app for live sync / APK updates) -->
+    <div id="appUpdateBanner" class="app-update-banner hidden no-print" role="status" aria-live="polite">
+      <div class="app-update-info">
+        <strong id="appUpdateTitle">Update Available</strong>
+        <span id="appUpdateDesc" class="app-update-desc"></span>
+      </div>
+      <div class="app-update-actions">
+        <button type="button" id="btnAppUpdateAction" class="btn btn-add btn-sm">Update Now</button>
+        <button type="button" id="btnAppUpdateDismiss" class="btn btn-ghost btn-sm" aria-label="Dismiss update notification">Later</button>
+      </div>
+    </div>
+
     <!-- Dashboard View (default landing screen; no quotation number wasted on open) -->
     <section id="dashboardView" class="dashboard-view no-print" aria-label="Quotation Dashboard">
       <div class="dash-hero-card">

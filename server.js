@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { createStore } = require('./store');
 
 function loadEnvFiles() {
@@ -36,6 +37,74 @@ loadEnvFiles();
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const PORT = Number(process.env.PORT || 3001);
 const HOST = process.env.HOST || '0.0.0.0';
+const WEB_BUNDLE_FILES = [
+  'index.html',
+  'styles.css',
+  'app.js',
+  'quotation-calc.js',
+  'pdf-export.js',
+  'icon.svg',
+  'manifest.json',
+];
+
+function computeWebBundleVersion() {
+  const hash = crypto.createHash('sha256');
+  for (const rel of WEB_BUNDLE_FILES) {
+    const filePath = path.join(PUBLIC_DIR, rel);
+    hash.update(rel);
+    hash.update('\n');
+    try {
+      const content = fs.readFileSync(filePath, 'utf8').replace(/\r\n/g, '\n');
+      hash.update(content);
+    } catch {
+      hash.update('MISSING');
+    }
+    hash.update('\n');
+  }
+  return hash.digest('hex').slice(0, 16);
+}
+
+function readAppVersionMeta() {
+  let meta = {
+    versionCode: 1,
+    versionName: '1.0.0',
+    apkName: 'Kashish-Quotation.apk',
+    releaseNotes: '',
+  };
+  try {
+    const raw = fs.readFileSync(path.join(__dirname, 'app-version.json'), 'utf8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      meta = { ...meta, ...parsed };
+    }
+  } catch {
+    // fallback to defaults
+  }
+  const apkName = path.basename(String(meta.apkName || 'Kashish-Quotation.apk'));
+  const apkPath = path.join(__dirname, apkName);
+  let apkAvailable = false;
+  let apkSizeBytes = 0;
+  try {
+    const st = fs.statSync(apkPath);
+    if (st.isFile() && st.size > 0) {
+      apkAvailable = true;
+      apkSizeBytes = st.size;
+    }
+  } catch {
+    // apk not bundled on disk
+  }
+  return {
+    versionCode: Number(meta.versionCode || 1),
+    versionName: String(meta.versionName || '1.0.0'),
+    apkName,
+    releaseNotes: String(meta.releaseNotes || ''),
+    apkAvailable,
+    apkSizeBytes,
+    apkUrl: '/download/app.apk',
+    webVersion: computeWebBundleVersion(),
+    webFiles: WEB_BUNDLE_FILES,
+  };
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -134,6 +203,11 @@ function createQuotationServer(options = {}) {
 
         if (req.method === 'GET' && pathname === '/api/health') {
           sendJson(res, 200, { ok: true, mode: store.mode });
+          return;
+        }
+
+        if (req.method === 'GET' && pathname === '/api/app-version') {
+          sendJson(res, 200, readAppVersionMeta());
           return;
         }
 
@@ -290,6 +364,24 @@ function createQuotationServer(options = {}) {
       } catch (err) {
         sendJson(res, 400, { error: (err && err.message) || 'Request failed' });
       }
+      return;
+    }
+
+    const appMeta = readAppVersionMeta();
+    if (req.method === 'GET' && (pathname === '/download/app.apk' || pathname === `/${appMeta.apkName}`)) {
+      if (!appMeta.apkAvailable) {
+        sendJson(res, 404, { error: 'APK file not available on server yet' });
+        return;
+      }
+      const apkPath = path.join(__dirname, appMeta.apkName);
+      res.writeHead(200, {
+        'Content-Type': 'application/vnd.android.package-archive',
+        'Content-Disposition': `attachment; filename="${appMeta.apkName}"`,
+        'Content-Length': String(appMeta.apkSizeBytes),
+        'Cache-Control': 'no-store',
+        'Access-Control-Allow-Origin': '*',
+      });
+      fs.createReadStream(apkPath).pipe(res);
       return;
     }
 

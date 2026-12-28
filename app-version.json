@@ -1,5 +1,6 @@
 {
-  "versionCode": 1,
-  "versionName": "1.0.0",
-  "apkName": "Kashish-Quotation.apk"
+  "versionCode": 2,
+  "versionName": "1.1.0",
+  "apkName": "Kashish-Quotation.apk",
+  "releaseNotes": "Automatic in-app updates and one-tap APK installer"
 }

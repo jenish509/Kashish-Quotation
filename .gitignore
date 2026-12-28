@@ -5,6 +5,7 @@ data/
 .neon
 *.log
 *.apk
+!Kashish-Quotation.apk
 *.jks
 *.keystore
 keystore.properties

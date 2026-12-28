@@ -166,6 +166,47 @@ body {
   padding: 0 14px;
 }
 
+.app-update-banner {
+  background: #eff6ff;
+  border: 1px solid #93c5fd;
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  box-shadow: 0 4px 12px rgba(30, 58, 138, 0.08);
+}
+
+.app-update-banner.is-web-ready {
+  background: #ecfdf5;
+  border-color: #6ee7b7;
+}
+
+.app-update-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.app-update-info strong {
+  color: var(--navy);
+  font-size: 0.94rem;
+}
+
+.app-update-desc {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.app-update-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
 .quote-sheet {
   background: var(--surface);
   border: 1px solid var(--border-soft);
