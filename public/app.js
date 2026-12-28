@@ -2127,6 +2127,40 @@
       }
     });
 
+    el('btnRefresh')?.addEventListener('click', async () => {
+      const btn = el('btnRefresh');
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = '⏳ Syncing...';
+      }
+      try {
+        if (currentView === 'editor' && Calc.hasWrittenItem(state.items)) {
+          await flushPendingAutoSave();
+        }
+        if (window.AndroidApp && typeof window.AndroidApp.checkForUpdates === 'function') {
+          window.AndroidApp.checkForUpdates();
+        }
+        await syncWithServer();
+        connectLiveEvents();
+        refreshVisibleQuotationLists();
+        refreshCountsFromCurrentState();
+        if (
+          !window.AndroidApp &&
+          currentView === 'dashboard' &&
+          !(state.quoteNo === 'Draft' && hasQuoteContent(state))
+        ) {
+          window.location.reload();
+          return;
+        }
+        showToast(syncOnline ? 'Refreshed & synced with server' : 'Offline — could not reach server');
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = '🔄 Refresh';
+        }
+      }
+    });
+
     el('btnNewQuote').addEventListener('click', startBlankDraftInEditor);
     showDashboard();
   }
