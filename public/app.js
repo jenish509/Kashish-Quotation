@@ -357,7 +357,7 @@
       badge.textContent = 'QUOTATION / ESTIMATE ONLY · NOT AN OFFICIAL BILL';
       const title = document.createElement('h2');
       title.className = 'shop-title';
-      title.textContent = 'Kashish Night Wear';
+      title.textContent = 'KN';
       left.appendChild(badge);
       left.appendChild(title);
 
@@ -1348,7 +1348,7 @@
       badge.textContent = 'QUOTATION / ESTIMATE ONLY · NOT AN OFFICIAL BILL';
       const title = document.createElement('h2');
       title.className = 'shop-title';
-      title.textContent = 'Kashish Night Wear';
+      title.textContent = 'KN';
       left.appendChild(badge);
       left.appendChild(title);
 
@@ -2234,7 +2234,7 @@
     function triggerPrint() {
       renderPrintPages();
       if (window.AndroidApp && typeof window.AndroidApp.printQuotation === 'function') {
-        window.AndroidApp.printQuotation(`Kashish-Quotation-${state.quoteNo}`);
+        window.AndroidApp.printQuotation(`KN-Quotation-${state.quoteNo}`);
       } else {
         window.print();
       }
@@ -2299,8 +2299,8 @@
         return;
       }
 
-      const filename = `Kashish-Quotation-${payload.quoteNo}.pdf`;
-      const caption = `Quotation #${payload.quoteNo} - Kashish Night Wear (Estimate only, not an official bill). Please check the attached PDF.`;
+      const filename = `KN-Quotation-${payload.quoteNo}.pdf`;
+      const caption = `Quotation #${payload.quoteNo} - KN (Estimate only, not an official bill). Please check the attached PDF.`;
       try {
         const PdfGen = window.QuotationPdf;
         if (!PdfGen || typeof PdfGen.generateQuotationPdfBlob !== 'function') {

@@ -402,7 +402,7 @@ class MainActivity : ComponentActivity() {
       pendingInstallApkFile = apkFile
       AlertDialog.Builder(this)
         .setTitle("Allow App Updates")
-        .setMessage("To install updates inside Kashish Night Wear, tap Settings, turn on 'Allow from this source', and press Back.")
+        .setMessage("To install updates inside KN, tap Settings, turn on 'Allow from this source', and press Back.")
         .setPositiveButton("Open Settings") { _, _ ->
           try {
             val intent = Intent(
@@ -495,7 +495,7 @@ class MainActivity : ComponentActivity() {
     val items = data.optJSONArray("items") ?: JSONArray()
 
     val outDir = File(cacheDir, "quotations").apply { mkdirs() }
-    val outFile = File(outDir, "Kashish-Quotation-$quoteNo.pdf")
+    val outFile = File(outDir, "KN-Quotation-$quoteNo.pdf")
 
     val pdf = PdfDocument()
 
@@ -701,7 +701,7 @@ class MainActivity : ComponentActivity() {
       canvas.drawText(quoteDate, xEnd - 54f, y + 20f, metaDatePaint)
       canvas.drawText("Page $pageNumber of $totalPages", xEnd - 54f, y + 29.5f, pageInfoTextPaint)
 
-      canvas.drawText("Kashish Night Wear", padX, y + 24f, shopPaint)
+      canvas.drawText("KN", padX, y + 24f, shopPaint)
       y += 35f
       canvas.drawLine(padX, y, xEnd, y, dividerPaint)
       y += 9f
@@ -863,7 +863,7 @@ class MainActivity : ComponentActivity() {
           Toast.makeText(this@MainActivity, "Print service unavailable on this device", Toast.LENGTH_SHORT).show()
           return@runOnUiThread
         }
-        val cleanName = jobTitle.trim().ifEmpty { "Kashish Quotation" }
+        val cleanName = jobTitle.trim().ifEmpty { "KN Quotation" }
         val adapter = wv.createPrintDocumentAdapter(cleanName)
         val attrs = PrintAttributes.Builder()
           .setMediaSize(PrintAttributes.MediaSize.ISO_A5)
@@ -889,7 +889,7 @@ class MainActivity : ComponentActivity() {
             putExtra(Intent.EXTRA_STREAM, uri)
             putExtra(
               Intent.EXTRA_TEXT,
-              "Quotation #$quoteNo - Kashish Night Wear (Estimate only, not an official bill)"
+              "Quotation #$quoteNo - KN (Estimate only, not an official bill)"
             )
             if (waDigits.isNotEmpty()) {
               putExtra("jid", "$waDigits@s.whatsapp.net")

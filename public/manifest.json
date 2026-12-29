@@ -1,6 +1,6 @@
 {
-  "name": "Kashish Night Wear — Quotation",
-  "short_name": "Quotation",
+  "name": "KN — Quotation",
+  "short_name": "KN",
   "description": "Quotation / Estimate Maker (Not an Official Bill)",
   "start_url": "/",
   "display": "standalone",

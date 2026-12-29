@@ -210,7 +210,7 @@
       // Shop Name
       ctx.fillStyle = '#1e3a8a';
       ctx.font = '800 32px sans-serif';
-      ctx.fillText('Kashish Night Wear', padX, y + 60);
+      ctx.fillText('KN', padX, y + 60);
 
       y += 84;
       ctx.strokeStyle = '#e2e8f0';

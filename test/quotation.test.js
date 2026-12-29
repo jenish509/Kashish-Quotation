@@ -46,7 +46,7 @@ test('computes per-item totals and grand total accurately in paise', () => {
 
 test('formats WhatsApp quotation text marked as Quotation Only (not an official bill)', () => {
   const msg = buildWhatsAppQuotationText({
-    shopName: 'Kashish Night Wear',
+    shopName: 'KN',
     quoteNo: 'QTN-101',
     quoteDate: '2026-12-25',
     customerDetails: 'Ramesh Bhai\nMain Market, Surat',
@@ -57,7 +57,7 @@ test('formats WhatsApp quotation text marked as Quotation Only (not an official 
     note: 'Valid for 5 days',
   });
 
-  assert.ok(msg.includes('Kashish Night Wear'));
+  assert.ok(msg.includes('KN'));
   assert.ok(msg.includes('Date: 25-12-2026'));
   assert.equal(formatDateDDMMYYYY('2026-12-25'), '25-12-2026');
   assert.equal(formatDateDDMMYYYY('25-12-2026'), '25-12-2026');

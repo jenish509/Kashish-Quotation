@@ -64,7 +64,7 @@
   }
 
   function buildWhatsAppQuotationText({
-    shopName = 'Kashish Night Wear',
+    shopName = 'KN',
     quoteNo = '',
     quoteDate = '',
     customerDetails = '',
