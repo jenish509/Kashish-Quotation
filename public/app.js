@@ -13,6 +13,7 @@
   const PENDING_PERM_DELETES_KEY = 'kashish_pending_perm_deletes_v1';
   const PENDING_CUSTOMERS_KEY = 'kashish_pending_customers_v1';
   const RESET_EPOCH_KEY = 'kashish_reset_epoch_v1';
+  const CLOUD_FALLBACK_URL = 'https://kashish-quotation.onrender.com';
 
   const el = (id) => document.getElementById(id);
 
@@ -22,6 +23,9 @@
   let currentView = 'dashboard';
   let lastKnownQuoteNo = 0;
   let syncOnline = false;
+  let syncConnecting = false;
+  let runtimeApiBaseOverride = '';
+  let activeSyncPromise = null;
   let serverMode = 'local-json';
   let eventSource = null;
   let autoSaveTimer = null;
@@ -182,13 +186,20 @@
     if (syncDot) {
       syncDot.classList.toggle('offline', !syncOnline);
     }
+    const netAvailable = isDeviceNetworkOnline();
     const badgeText = syncOnline
       ? pendingCount > 0
         ? `🟢 Syncing (${pendingCount})...`
         : '🟢 Multi-Device Synced'
-      : pendingCount > 0
-        ? `🟡 Offline (${pendingCount} queued)`
-        : '🟡 Offline (Local)';
+      : syncConnecting && netAvailable
+        ? '🟡 Connecting...'
+        : !netAvailable
+          ? pendingCount > 0
+            ? `🔴 No Internet (${pendingCount} queued)`
+            : '🔴 No Internet'
+          : pendingCount > 0
+            ? `🟡 Offline (${pendingCount} queued)`
+            : '🟡 Offline (Local)';
     const badgeClass = syncOnline ? 'sync-badge sync-online' : 'sync-badge sync-offline';
     if (syncBadge) {
       syncBadge.textContent = badgeText;
@@ -725,7 +736,18 @@
     );
   }
 
-  function getApiBase() {
+  function isDeviceNetworkOnline() {
+    if (window.AndroidApp && typeof window.AndroidApp.isNetworkAvailable === 'function') {
+      try {
+        return Boolean(window.AndroidApp.isNetworkAvailable());
+      } catch {
+        // fall back to navigator.onLine
+      }
+    }
+    return navigator.onLine !== false;
+  }
+
+  function getConfiguredApiBase() {
     if (
       window.location.hostname === 'appassets.androidplatform.net' &&
       window.AndroidApp &&
@@ -736,17 +758,59 @@
     return '';
   }
 
+  function getApiBase() {
+    if (runtimeApiBaseOverride) return runtimeApiBaseOverride;
+    return getConfiguredApiBase();
+  }
+
+  function isPrivateLanUrl(url) {
+    return /^http:\/\/(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.|localhost|127\.0\.0\.1)/i.test(String(url || ''));
+  }
+
+  async function resolveWorkingApiBase() {
+    const configured = getConfiguredApiBase();
+    if (!configured || !isPrivateLanUrl(configured)) {
+      runtimeApiBaseOverride = '';
+      return configured;
+    }
+    try {
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 2500) : null;
+      try {
+        const res = await fetch(`${configured}/api/health`, {
+          method: 'GET',
+          signal: ctrl ? ctrl.signal : undefined,
+        });
+        if (res.ok) {
+          runtimeApiBaseOverride = '';
+          return configured;
+        }
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    } catch {
+      // LAN server unreachable (e.g. on mobile data or shop PC asleep), fail over to cloud
+    }
+    const cloudBase =
+      window.AndroidApp && typeof window.AndroidApp.getCloudFallbackUrl === 'function'
+        ? String(window.AndroidApp.getCloudFallbackUrl() || CLOUD_FALLBACK_URL).replace(/\/+$/, '')
+        : CLOUD_FALLBACK_URL;
+    runtimeApiBaseOverride = cloudBase;
+    return cloudBase;
+  }
+
   async function apiJson(url, options = {}) {
+    const { timeoutMs = 20000, ...fetchOpts } = options;
     const fullUrl = url.startsWith('/') ? `${getApiBase()}${url}` : url;
     const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = ctrl ? setTimeout(() => ctrl.abort(), 25000) : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
     try {
       const res = await fetch(fullUrl, {
-        ...options,
-        signal: ctrl ? ctrl.signal : options.signal,
+        ...fetchOpts,
+        signal: ctrl ? ctrl.signal : fetchOpts.signal,
         headers: {
           'Content-Type': 'application/json',
-          ...(options.headers || {}),
+          ...(fetchOpts.headers || {}),
         },
       });
       if (!res.ok) {
@@ -2416,6 +2480,13 @@
 
     el('btnRefresh')?.addEventListener('click', async () => {
       const btn = el('btnRefresh');
+      if (!isDeviceNetworkOnline()) {
+        syncOnline = false;
+        syncConnecting = false;
+        refreshCountsFromCurrentState();
+        showToast('No internet connection on device');
+        return;
+      }
       if (btn) {
         btn.disabled = true;
         btn.textContent = '⏳ Syncing...';
@@ -2427,19 +2498,31 @@
         if (window.AndroidApp && typeof window.AndroidApp.checkForUpdates === 'function') {
           window.AndroidApp.checkForUpdates();
         }
-        await syncWithServer();
-        connectLiveEvents();
-        refreshVisibleQuotationLists();
-        refreshCountsFromCurrentState();
-        if (
-          !window.AndroidApp &&
-          currentView === 'dashboard' &&
-          !(state.quoteNo === 'Draft' && hasQuoteContent(state))
-        ) {
-          window.location.reload();
-          return;
+        const ok = await syncWithServer({ timeoutMs: 10000 });
+        if (ok) {
+          connectLiveEvents();
+          refreshVisibleQuotationLists();
+          refreshCountsFromCurrentState();
+          if (
+            !window.AndroidApp &&
+            currentView === 'dashboard' &&
+            !(state.quoteNo === 'Draft' && hasQuoteContent(state))
+          ) {
+            window.location.reload();
+            return;
+          }
+          showToast('Refreshed & synced with server');
+        } else if (isDeviceNetworkOnline()) {
+          showToast('Server waking up — syncing in background...');
+          syncWithServer({ timeoutMs: 45000 }).then((bgOk) => {
+            if (bgOk) {
+              connectLiveEvents();
+              showToast('Connected & synced');
+            }
+          });
+        } else {
+          showToast('No internet connection');
         }
-        showToast(syncOnline ? 'Refreshed & synced with server' : 'Offline — could not reach server');
       } finally {
         if (btn) {
           btn.disabled = false;
@@ -2509,70 +2592,117 @@
     showToast('App reset — ready at Quotation #1');
   }
 
-  async function syncWithServer() {
-    try {
-      const preSnap = await apiJson('/api/sync');
-      syncOnline = true;
-      serverMode = preSnap.mode || serverMode;
+  function hasPendingQueueItems() {
+    return (
+      loadJsonList(PENDING_QUOTES_KEY).length > 0 ||
+      loadJsonList(PENDING_DELETES_KEY).length > 0 ||
+      loadJsonList(PENDING_PERM_DELETES_KEY).length > 0 ||
+      loadJsonList(PENDING_CUSTOMERS_KEY).length > 0
+    );
+  }
 
-      if (preSnap.resetEpoch && preSnap.resetEpoch !== getLocalResetEpoch()) {
-        await applyServerReset(preSnap.resetEpoch);
-        return;
-      }
-
-      await flushPendingSyncQueue();
-      const shouldInitialBootstrap =
-        !preSnap.resetEpoch &&
-        preSnap.lastQuoteNo === 0 &&
-        Array.isArray(preSnap.quotations) &&
-        preSnap.quotations.length === 0 &&
-        (historyList.length > 0 || customersList.length > 0);
-      const snap = shouldInitialBootstrap
-        ? await apiJson('/api/bootstrap', {
-            method: 'POST',
-            body: JSON.stringify({
-              resetEpoch: getLocalResetEpoch(),
-              minCounter: 0,
-              quotations: historyList,
-              customers: customersList,
-            }),
-          })
-        : await apiJson('/api/sync');
-      syncOnline = true;
-      serverMode = snap.mode || serverMode;
-      if (snap.resetEpoch) {
-        setLocalResetEpoch(snap.resetEpoch);
-      }
-
-      if (Array.isArray(snap.quotations)) {
-        historyList = snap.quotations;
-        saveJsonList(HISTORY_KEY, historyList);
-      }
-      if (Array.isArray(snap.deletedQuotations)) {
-        deletedList = snap.deletedQuotations;
-        saveJsonList(DELETED_HISTORY_KEY, deletedList);
-      }
-      if (Array.isArray(snap.customers)) {
-        customersList = snap.customers;
-        saveJsonList(CUSTOMERS_KEY, customersList);
-      }
-      if (snap.lastQuoteNo !== undefined) {
-        lastKnownQuoteNo = Number(snap.lastQuoteNo || 0);
-        setSavedCounter(lastKnownQuoteNo);
-      }
-
-      refreshVisibleQuotationLists();
-      if (!el('customersModal')?.classList.contains('hidden')) {
-        el('customerSearchInput')?.dispatchEvent(new Event('input'));
-      }
-      refreshCountsFromCurrentState();
-      if (!editingHistoryMode && state.quoteNo === 'Draft' && Calc.hasWrittenItem(state.items) && !activeSavePromise) {
-        saveCurrentToHistory({ showFeedback: false, isAuto: true });
-      }
-    } catch {
+  async function syncWithServer({ timeoutMs = 45000 } = {}) {
+    if (!isDeviceNetworkOnline()) {
       syncOnline = false;
+      syncConnecting = false;
       refreshCountsFromCurrentState();
+      return false;
     }
+    if (activeSyncPromise) {
+      return activeSyncPromise;
+    }
+
+    activeSyncPromise = (async () => {
+      syncConnecting = true;
+      if (!syncOnline) refreshCountsFromCurrentState();
+      try {
+        const prevOverride = runtimeApiBaseOverride;
+        await resolveWorkingApiBase();
+        if (runtimeApiBaseOverride !== prevOverride) {
+          connectLiveEvents();
+        }
+
+        const preSnap = await apiJson('/api/sync', { timeoutMs });
+        syncOnline = true;
+        syncConnecting = false;
+        serverMode = preSnap.mode || serverMode;
+
+        if (preSnap.resetEpoch && preSnap.resetEpoch !== getLocalResetEpoch()) {
+          await applyServerReset(preSnap.resetEpoch);
+          return true;
+        }
+
+        const hadPending = hasPendingQueueItems();
+        if (hadPending) {
+          await flushPendingSyncQueue();
+        }
+
+        const shouldInitialBootstrap =
+          !preSnap.resetEpoch &&
+          preSnap.lastQuoteNo === 0 &&
+          Array.isArray(preSnap.quotations) &&
+          preSnap.quotations.length === 0 &&
+          (historyList.length > 0 || customersList.length > 0);
+
+        const snap = shouldInitialBootstrap
+          ? await apiJson('/api/bootstrap', {
+              method: 'POST',
+              timeoutMs,
+              body: JSON.stringify({
+                resetEpoch: getLocalResetEpoch(),
+                minCounter: 0,
+                quotations: historyList,
+                customers: customersList,
+              }),
+            })
+          : hadPending
+            ? await apiJson('/api/sync', { timeoutMs })
+            : preSnap;
+
+        syncOnline = true;
+        syncConnecting = false;
+        serverMode = snap.mode || serverMode;
+        if (snap.resetEpoch) {
+          setLocalResetEpoch(snap.resetEpoch);
+        }
+
+        if (Array.isArray(snap.quotations)) {
+          historyList = snap.quotations;
+          saveJsonList(HISTORY_KEY, historyList);
+        }
+        if (Array.isArray(snap.deletedQuotations)) {
+          deletedList = snap.deletedQuotations;
+          saveJsonList(DELETED_HISTORY_KEY, deletedList);
+        }
+        if (Array.isArray(snap.customers)) {
+          customersList = snap.customers;
+          saveJsonList(CUSTOMERS_KEY, customersList);
+        }
+        if (snap.lastQuoteNo !== undefined) {
+          lastKnownQuoteNo = Number(snap.lastQuoteNo || 0);
+          setSavedCounter(lastKnownQuoteNo);
+        }
+
+        refreshVisibleQuotationLists();
+        if (!el('customersModal')?.classList.contains('hidden')) {
+          el('customerSearchInput')?.dispatchEvent(new Event('input'));
+        }
+        refreshCountsFromCurrentState();
+        if (!editingHistoryMode && state.quoteNo === 'Draft' && Calc.hasWrittenItem(state.items) && !activeSavePromise) {
+          saveCurrentToHistory({ showFeedback: false, isAuto: true });
+        }
+        return true;
+      } catch {
+        syncOnline = false;
+        syncConnecting = false;
+        refreshCountsFromCurrentState();
+        return false;
+      } finally {
+        activeSyncPromise = null;
+      }
+    })();
+
+    return activeSyncPromise;
   }
 
   function connectLiveEvents() {
@@ -2587,11 +2717,26 @@
     eventSource = new EventSource(`${getApiBase()}/api/events`);
     eventSource.onopen = () => {
       syncOnline = true;
+      syncConnecting = false;
       refreshCountsFromCurrentState();
     };
     eventSource.onerror = () => {
-      syncOnline = false;
-      refreshCountsFromCurrentState();
+      // Do not mark Offline solely on SSE drop (mobile Wi-Fi/4G switches drop idle SSE streams).
+      // Verify reachability with a quick HTTP /api/health probe instead.
+      if (!isDeviceNetworkOnline()) {
+        syncOnline = false;
+        refreshCountsFromCurrentState();
+        return;
+      }
+      apiJson('/api/health', { timeoutMs: 6000 })
+        .then(() => {
+          syncOnline = true;
+          refreshCountsFromCurrentState();
+        })
+        .catch(() => {
+          syncOnline = false;
+          refreshCountsFromCurrentState();
+        });
     };
     eventSource.addEventListener('quotations_updated', (e) => {
       try {
@@ -2804,13 +2949,31 @@
     }
   });
   window.addEventListener('online', () => {
+    runtimeApiBaseOverride = '';
     if (!activeSavePromise && !activeDeletePromise) {
-      syncWithServer();
+      syncWithServer({ timeoutMs: 25000 });
     }
+  });
+  window.addEventListener('offline', () => {
+    syncOnline = false;
+    syncConnecting = false;
+    refreshCountsFromCurrentState();
   });
   window.addEventListener('focus', () => {
-    if (!activeSavePromise && !activeDeletePromise) {
-      syncWithServer();
+    if (!activeSavePromise && !activeDeletePromise && !activeSyncPromise) {
+      syncWithServer({ timeoutMs: 25000 });
     }
   });
+  setInterval(() => {
+    if (
+      !syncOnline &&
+      isDeviceNetworkOnline() &&
+      document.visibilityState === 'visible' &&
+      !activeSavePromise &&
+      !activeDeletePromise &&
+      !activeSyncPromise
+    ) {
+      syncWithServer({ timeoutMs: 15000 });
+    }
+  }, 10000);
 })();

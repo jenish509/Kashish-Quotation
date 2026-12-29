@@ -1,6 +1,6 @@
 {
-  "versionCode": 3,
-  "versionName": "1.2.0",
+  "versionCode": 4,
+  "versionName": "1.2.1",
   "apkName": "Kashish-Quotation.apk",
-  "releaseNotes": "Phone Back goes to Dashboard, New Quotation starts at Customer Name, and Deleted Quotations manager"
+  "releaseNotes": "Reliable Wi-Fi/mobile data connectivity, cloud failover, and fast Refresh"
 }

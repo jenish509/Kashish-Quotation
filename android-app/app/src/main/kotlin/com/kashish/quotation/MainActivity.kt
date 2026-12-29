@@ -9,6 +9,8 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -213,19 +215,35 @@ class MainActivity : ComponentActivity() {
     lastUpdateCheckMs = System.currentTimeMillis()
     Thread {
       try {
-        val baseUrl = getSavedServerUrl().trimEnd('/')
-        val raw = fetchUrlString("$baseUrl/api/app-version")
+        var activeBaseUrl = getSavedServerUrl().trimEnd('/')
+        val raw = try {
+          fetchUrlString("$activeBaseUrl/api/app-version", if (activeBaseUrl != DEFAULT_SERVER_URL.trimEnd('/')) 3500 else 25000)
+        } catch (firstErr: Exception) {
+          val cloudUrl = DEFAULT_SERVER_URL.trimEnd('/')
+          if (activeBaseUrl != cloudUrl) {
+            activeBaseUrl = cloudUrl
+            fetchUrlString("$cloudUrl/api/app-version", 25000)
+          } else {
+            throw firstErr
+          }
+        }
         val meta = JSONObject(raw)
 
         // 1. Check APK version update
         val serverCode = meta.optInt("versionCode", 0)
         val apkAvail = meta.optBoolean("apkAvailable", false)
         if (serverCode > BuildConfig.VERSION_CODE && apkAvail) {
+          val rawApkUrl = meta.optString("apkUrl", "/download/app.apk")
+          val resolvedApkUrl = if (rawApkUrl.startsWith("http://", true) || rawApkUrl.startsWith("https://", true)) {
+            rawApkUrl
+          } else {
+            "$activeBaseUrl/${rawApkUrl.trimStart('/')}"
+          }
           val apkObj = JSONObject().apply {
             put("versionCode", serverCode)
             put("versionName", meta.optString("versionName", ""))
             put("apkName", meta.optString("apkName", "Kashish-Quotation.apk"))
-            put("apkUrl", meta.optString("apkUrl", "/download/app.apk"))
+            put("apkUrl", resolvedApkUrl)
             put("releaseNotes", meta.optString("releaseNotes", ""))
             put("apkSizeBytes", meta.optLong("apkSizeBytes", 0L))
           }
@@ -252,7 +270,7 @@ class MainActivity : ComponentActivity() {
             for (i in 0 until filesArr.length()) {
               val rel = filesArr.optString(i, "").trimStart('/')
               if (rel.isEmpty() || rel.contains("..")) continue
-              val fileContent = fetchUrlString("$baseUrl/$rel", 20000)
+              val fileContent = fetchUrlString("$activeBaseUrl/$rel", 20000)
               if (rel == "index.html" && !fileContent.contains("<html", ignoreCase = true)) {
                 allOk = false
                 break
@@ -422,7 +440,28 @@ class MainActivity : ComponentActivity() {
   private fun getSavedServerUrl(): String {
     val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     val raw = prefs.getString(KEY_SERVER_URL, DEFAULT_SERVER_URL)?.trim()
-    return if (!raw.isNullOrBlank()) raw else DEFAULT_SERVER_URL
+    if (raw.isNullOrBlank()) return DEFAULT_SERVER_URL
+    if (raw.contains("127.0.0.1") || raw.contains("localhost", ignoreCase = true)) {
+      return DEFAULT_SERVER_URL
+    }
+    return raw
+  }
+
+  private fun hasActiveInternetInterface(): Boolean {
+    return try {
+      val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+      } else {
+        @Suppress("DEPRECATION")
+        val info = cm.activeNetworkInfo
+        info != null && info.isConnected
+      }
+    } catch (_: Exception) {
+      true
+    }
   }
 
   private fun normalizeServerUrl(input: String): String {
@@ -793,6 +832,12 @@ class MainActivity : ComponentActivity() {
     fun startApkUpdate(apkUrl: String) {
       startApkDownloadAndInstall(apkUrl)
     }
+
+    @JavascriptInterface
+    fun isNetworkAvailable(): Boolean = hasActiveInternetInterface()
+
+    @JavascriptInterface
+    fun getCloudFallbackUrl(): String = DEFAULT_SERVER_URL.trimEnd('/')
 
     @JavascriptInterface
     fun getServerUrl(): String = getSavedServerUrl()
