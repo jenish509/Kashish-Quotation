@@ -1,6 +1,6 @@
 {
-  "versionCode": 6,
-  "versionName": "1.4.0",
+  "versionCode": 7,
+  "versionName": "1.4.1",
   "apkName": "Kashish-Quotation.apk",
-  "releaseNotes": "Renamed app, headers, and printed quotations to KN"
+  "releaseNotes": "Fix editing/restoring deleted quotations directly without duplicates"
 }

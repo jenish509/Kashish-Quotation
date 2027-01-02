@@ -416,6 +416,27 @@ test('deleting the latest saved quotation rolls back counter while deleting from
     }).then((r) => r.json());
     assert.equal(recreate10.quotation.quoteNo, '10');
     assert.equal(recreate10.lastQuoteNo, 10);
+
+    // Restoring/editing a deleted quotation removes it from deletedQuotations so it never appears in both lists
+    const del9 = await fetch(`${base}/api/quotations/9`, { method: 'DELETE' }).then((r) => r.json());
+    assert.equal(del9.deletedQuotations.length, 1);
+    const del9Entry = del9.deletedQuotations[0];
+    const restored9 = await fetch(`${base}/api/quotations`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        quoteNo: '9',
+        quoteDate: '2027-01-02',
+        customerDetails: del9Entry.customerDetails,
+        items: [...del9Entry.items, { name: 'Added Today Item', qty: '3', price: '400' }],
+        restoredFromDeletedId: del9Entry.id,
+      }),
+    }).then((r) => r.json());
+    assert.equal(restored9.deletedQuotations.length, 0);
+    const active9 = restored9.quotations.find((q) => q.quoteNo === '9');
+    assert.ok(active9);
+    assert.equal(active9.quoteDate, '2027-01-02');
+    assert.equal(active9.items.length, 2);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(tempDir, { recursive: true, force: true });

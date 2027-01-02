@@ -20,6 +20,7 @@
   let editingHistoryMode = false;
   let stashedDraft = null;
   let activePreviewQuote = null;
+  let activePreviewIsDeleted = false;
   let currentView = 'dashboard';
   let lastKnownQuoteNo = 0;
   let syncOnline = false;
@@ -842,6 +843,10 @@
         historyList = data.quotations;
         saveJsonList(HISTORY_KEY, historyList);
       }
+      if (Array.isArray(data.deletedQuotations)) {
+        deletedList = data.deletedQuotations;
+        saveJsonList(DELETED_HISTORY_KEY, deletedList);
+      }
       if (data.lastQuoteNo) {
         setSavedCounter(Math.max(getSavedCounter(), Number(data.lastQuoteNo)));
       }
@@ -1023,6 +1028,10 @@
       if (Array.isArray(data.quotations)) {
         historyList = data.quotations;
         saveJsonList(HISTORY_KEY, historyList);
+      }
+      if (Array.isArray(data.deletedQuotations)) {
+        deletedList = data.deletedQuotations;
+        saveJsonList(DELETED_HISTORY_KEY, deletedList);
       }
       if (data.lastQuoteNo) {
         lastKnownQuoteNo = Math.max(lastKnownQuoteNo, Number(data.lastQuoteNo));
@@ -1333,9 +1342,10 @@
 
     el('btnAddItem').addEventListener('click', addItemRow);
 
-    function openPreviewModal(sourceQuote = state) {
+    function openPreviewModal(sourceQuote = state, { isDeleted = false } = {}) {
       const target = sourceQuote && sourceQuote.items ? sourceQuote : state;
       activePreviewQuote = target;
+      activePreviewIsDeleted = Boolean(isDeleted);
       const totals = Calc.computeQuotationTotals(target.items);
       const container = el('previewContent');
       container.innerHTML = '';
@@ -1926,13 +1936,22 @@
         const actions = document.createElement('div');
         actions.className = 'saved-card-actions';
 
+        const btnEditRestore = document.createElement('button');
+        btnEditRestore.type = 'button';
+        btnEditRestore.className = 'btn-chip';
+        btnEditRestore.textContent = '✏️ Edit & Restore';
+        btnEditRestore.addEventListener('click', async () => {
+          el('deletedModal')?.classList.add('hidden');
+          await loadQuotationIntoEditorForEdit(entry, { fromDeleted: true });
+        });
+
         const btnView = document.createElement('button');
         btnView.type = 'button';
         btnView.className = 'btn-chip';
         btnView.textContent = '👁 View';
         btnView.addEventListener('click', () => {
           el('deletedModal')?.classList.add('hidden');
-          openPreviewModal(entry);
+          openPreviewModal(entry, { isDeleted: true });
         });
 
         const btnPermDel = document.createElement('button');
@@ -1951,6 +1970,7 @@
           showToast(`Permanently deleted Quotation #${entry.quoteNo}`);
         });
 
+        actions.appendChild(btnEditRestore);
         actions.appendChild(btnView);
         actions.appendChild(btnPermDel);
         card.appendChild(actions);
@@ -2240,14 +2260,111 @@
       }
     }
 
+    async function loadQuotationIntoEditorForEdit(entry, { fromDeleted = false, skipShowToast = false } = {}) {
+      if (!entry) return;
+      if (!editingHistoryMode) {
+        stashedDraft = JSON.parse(JSON.stringify(state));
+      }
+      editingHistoryMode = true;
+
+      if (fromDeleted) {
+        const deletedId = String(entry.id || '').trim();
+        const originalNo = String(entry.quoteNo || '').trim();
+        const isNoTaken =
+          !originalNo ||
+          historyList.some((h) => h && String(h.quoteNo || '').trim() === originalNo);
+
+        if (deletedId) {
+          deletedList = deletedList.filter((d) => String(d && d.id) !== deletedId);
+          selectedDeletedIds.delete(deletedId);
+          saveJsonList(DELETED_HISTORY_KEY, deletedList);
+          refreshCountsFromCurrentState();
+          refreshVisibleQuotationLists();
+        }
+
+        const restoredEntry = {
+          ...entry,
+          quoteNo: isNoTaken ? 'Draft' : originalNo,
+          quoteDate: todayDateString(),
+        };
+        applyStateToForm(restoredEntry, { focusCustomer: false });
+        showEditor();
+
+        // Remove from deleted_quotations & save restored quotation into Recent Quotations immediately
+        try {
+          const isNewDraft = !state.quoteNo || String(state.quoteNo).toLowerCase() === 'draft';
+          const endpoint = isNewDraft ? '/api/quotations/create' : '/api/quotations';
+          const res = await apiJson(endpoint, {
+            method: 'POST',
+            body: JSON.stringify({
+              quoteNo: isNewDraft ? 'Draft' : String(state.quoteNo),
+              quoteDate: state.quoteDate,
+              customerDetails: state.customerDetails,
+              customerPhone: state.customerPhone,
+              note: state.note,
+              items: state.items,
+              deviceLabel: getDeviceLabel(),
+              restoredFromDeletedId: deletedId,
+            }),
+          });
+          syncOnline = true;
+          if (res.quotation && res.quotation.quoteNo) {
+            state.quoteNo = String(res.quotation.quoteNo);
+            el('quoteNoDisplay').textContent = state.quoteNo;
+            renderPrintPages();
+            saveDraft();
+          }
+          if (Array.isArray(res.quotations)) {
+            historyList = res.quotations;
+            saveJsonList(HISTORY_KEY, historyList);
+          }
+          if (Array.isArray(res.deletedQuotations)) {
+            deletedList = res.deletedQuotations;
+            saveJsonList(DELETED_HISTORY_KEY, deletedList);
+          }
+          if (res.lastQuoteNo !== undefined) {
+            lastKnownQuoteNo = Math.max(lastKnownQuoteNo, Number(res.lastQuoteNo || 0));
+            setSavedCounter(lastKnownQuoteNo);
+          }
+          autoSaveState = 'saved';
+          updateAutoSaveBadge();
+          refreshCountsFromCurrentState();
+          refreshVisibleQuotationLists();
+        } catch {
+          if (deletedId) {
+            permanentlyDeleteIds([deletedId]);
+          }
+          await saveCurrentToHistory({ showFeedback: false });
+        }
+        if (!skipShowToast) {
+          showToast(`Restored #${state.quoteNo} to today's date — ready to edit`);
+        }
+        return;
+      }
+
+      applyStateToForm(entry);
+      showEditor();
+      if (!skipShowToast) {
+        showToast(`Loaded Quotation #${entry.quoteNo}`);
+      }
+    }
+
+    el('btnPreviewEdit')?.addEventListener('click', async () => {
+      el('previewModal').classList.add('hidden');
+      if (activePreviewQuote && activePreviewQuote !== state) {
+        const wasDeleted = activePreviewIsDeleted;
+        activePreviewIsDeleted = false;
+        await loadQuotationIntoEditorForEdit(activePreviewQuote, { fromDeleted: wasDeleted });
+      } else {
+        showEditor();
+      }
+    });
+
     el('btnPreviewPrint').addEventListener('click', async () => {
       if (activePreviewQuote && activePreviewQuote !== state) {
-        if (!editingHistoryMode) {
-          stashedDraft = JSON.parse(JSON.stringify(state));
-        }
-        editingHistoryMode = true;
-        applyStateToForm(activePreviewQuote);
-        showEditor();
+        const wasDeleted = activePreviewIsDeleted;
+        activePreviewIsDeleted = false;
+        await loadQuotationIntoEditorForEdit(activePreviewQuote, { fromDeleted: wasDeleted, skipShowToast: true });
       } else {
         const ok = await saveCurrentToHistory();
         if (!ok) return;

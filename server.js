@@ -303,6 +303,7 @@ function createQuotationServer(options = {}) {
           const result = await store.createCommittedQuotation(body || {});
           broadcast('quotations_updated', {
             quotations: result.quotations,
+            deletedQuotations: result.deletedQuotations,
             lastQuoteNo: result.lastQuoteNo,
           });
           broadcast('counter_updated', {
@@ -322,6 +323,7 @@ function createQuotationServer(options = {}) {
               : await store.upsertQuotation(body);
           broadcast('quotations_updated', {
             quotations: result.quotations,
+            deletedQuotations: result.deletedQuotations,
             lastQuoteNo: result.lastQuoteNo,
           });
           sendJson(res, 200, result);

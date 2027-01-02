@@ -94,10 +94,15 @@ function createJsonStore(dataFile = DEFAULT_DATA_FILE) {
         if (saved && input && input.deviceLabel) {
           saved.deviceLabel = String(input.deviceLabel).trim().slice(0, 40);
         }
+        const restoredId = String((input && input.restoredFromDeletedId) || '').trim();
+        if (restoredId) {
+          data.deletedQuotations = data.deletedQuotations.filter((d) => String(d && d.id) !== restoredId);
+        }
         await writeDataUnsafe(data);
         return {
           quotation: saved,
           quotations: data.quotations,
+          deletedQuotations: data.deletedQuotations,
           lastQuoteNo: data.lastQuoteNo,
         };
       });
@@ -118,10 +123,15 @@ function createJsonStore(dataFile = DEFAULT_DATA_FILE) {
         if (Number.isFinite(numericNo) && numericNo > data.lastQuoteNo) {
           data.lastQuoteNo = numericNo;
         }
+        const restoredId = String((input && input.restoredFromDeletedId) || '').trim();
+        if (restoredId) {
+          data.deletedQuotations = data.deletedQuotations.filter((d) => String(d && d.id) !== restoredId);
+        }
         await writeDataUnsafe(data);
         return {
           quotation: saved,
           quotations: data.quotations,
+          deletedQuotations: data.deletedQuotations,
           lastQuoteNo: data.lastQuoteNo,
         };
       });
@@ -451,6 +461,10 @@ function createPostgresStore(databaseUrl) {
             updatedAt,
           ]
         );
+        const restoredId = String((input && input.restoredFromDeletedId) || '').trim();
+        if (restoredId) {
+          await client.query('DELETE FROM qtn_deleted_quotations WHERE id = $1', [restoredId]);
+        }
         await client.query('COMMIT');
       } catch (err) {
         await client.query('ROLLBACK');
@@ -459,9 +473,13 @@ function createPostgresStore(databaseUrl) {
         client.release();
       }
 
-      const [quotations, lastQuoteNo] = await Promise.all([listQuotations(), readLastQuoteNo()]);
+      const [quotations, deletedQuotations, lastQuoteNo] = await Promise.all([
+        listQuotations(),
+        listDeletedQuotations(),
+        readLastQuoteNo(),
+      ]);
       const saved = quotations.find((q) => q.quoteNo === quoteNo);
-      return { quotation: saved, quotations, lastQuoteNo };
+      return { quotation: saved, quotations, deletedQuotations, lastQuoteNo };
     },
     async upsertQuotation(input) {
       const quoteNo = String((input && input.quoteNo) || '').trim();
@@ -510,9 +528,18 @@ function createPostgresStore(databaseUrl) {
         await this.ensureMinCounter(numericNo);
       }
 
-      const [quotations, lastQuoteNo] = await Promise.all([listQuotations(), readLastQuoteNo()]);
+      const restoredId = String((input && input.restoredFromDeletedId) || '').trim();
+      if (restoredId) {
+        await pool.query('DELETE FROM qtn_deleted_quotations WHERE id = $1', [restoredId]);
+      }
+
+      const [quotations, deletedQuotations, lastQuoteNo] = await Promise.all([
+        listQuotations(),
+        listDeletedQuotations(),
+        readLastQuoteNo(),
+      ]);
       const saved = quotations.find((q) => q.quoteNo === quoteNo);
-      return { quotation: saved, quotations, lastQuoteNo };
+      return { quotation: saved, quotations, deletedQuotations, lastQuoteNo };
     },
     async deleteQuotation(quoteNo) {
       const target = String(quoteNo || '').trim();
